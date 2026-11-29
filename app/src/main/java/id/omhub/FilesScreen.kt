@@ -25,6 +25,13 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -85,6 +92,33 @@ fun FilesScreen() {
     var newName by remember { mutableStateOf<Boolean?>(null) }
     var nameInput by remember { mutableStateOf("") }
 
+    val game by Controller.gameState.collectAsStateWithLifecycle()
+    var backupBusy by remember { mutableStateOf<String?>(null) }
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+    var conflictCount by remember { mutableIntStateOf(0) }
+
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            backupBusy = "Mengekspor file…"
+            runCatching { FileBackup.export(ctx, uri) }
+                .onSuccess { toast(ctx, "Export berhasil: $it file") }
+                .onFailure { toast(ctx, "Export gagal: ${it.message}") }
+            backupBusy = null
+        }
+    }
+
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            backupBusy = "Memeriksa ZIP…"
+            runCatching { FileBackup.validate(ctx, uri); FileBackup.countConflicts(ctx, uri) }
+                .onSuccess { conflictCount = it; pendingImport = uri }
+                .onFailure { toast(ctx, "ZIP tidak valid: ${it.message}") }
+            backupBusy = null
+        }
+    }
+
     val entries = remember(cwd, tick) {
         cwd.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
     }
@@ -120,6 +154,49 @@ fun FilesScreen() {
             IconButton(onClick = { newName = true; nameInput = "" }) { Icon(Icons.Default.Add, "Folder baru") }
             IconButton(onClick = { newName = false; nameInput = "" }) { Icon(Icons.Default.Description, "File baru") }
             IconButton(onClick = { tick++ }) { Icon(Icons.Default.Refresh, "Muat ulang") }
+        }
+        HorizontalDivider()
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = { exporter.launch(FileBackup.suggestedName()) },
+                enabled = backupBusy == null,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Default.FileDownload, contentDescription = null)
+                Text(" Export File")
+            }
+            OutlinedButton(
+                onClick = { importer.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+                enabled = backupBusy == null && game == RunState.STOPPED,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Default.FileUpload, contentDescription = null)
+                Text(" Import File")
+            }
+        }
+        if (game != RunState.STOPPED) {
+            Text(
+                "Hentikan server sebelum import.",
+                modifier = Modifier.padding(horizontal = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        backupBusy?.let {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(it, style = MaterialTheme.typography.bodySmall)
+            }
         }
         HorizontalDivider()
 
@@ -203,6 +280,48 @@ fun FilesScreen() {
                 }
             }
         }
+    }
+
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Import file") },
+            text = {
+                Text(
+                    if (conflictCount > 0) "$conflictCount file sudah ada di server. Timpa file yang sama, atau lewati dan pertahankan file yang ada?"
+                    else "Ekstrak ZIP ke folder file?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    scope.launch(Dispatchers.IO) {
+                        backupBusy = "Mengimpor file…"
+                        runCatching { FileBackup.import(ctx, uri, FileBackup.Conflict.OVERWRITE) }
+                            .onSuccess { toast(ctx, "Import selesai: ${it.extracted} file, ${it.skipped} dilewati") }
+                            .onFailure { toast(ctx, "Import gagal: ${it.message}") }
+                        backupBusy = null
+                        tick++
+                    }
+                }) { Text(if (conflictCount > 0) "Timpa" else "Import") }
+            },
+            dismissButton = {
+                Row {
+                    if (conflictCount > 0) TextButton(onClick = {
+                        pendingImport = null
+                        scope.launch(Dispatchers.IO) {
+                            backupBusy = "Mengimpor file…"
+                            runCatching { FileBackup.import(ctx, uri, FileBackup.Conflict.SKIP) }
+                                .onSuccess { toast(ctx, "Import selesai: ${it.extracted} file, ${it.skipped} dilewati") }
+                                .onFailure { toast(ctx, "Import gagal: ${it.message}") }
+                            backupBusy = null
+                            tick++
+                        }
+                    }) { Text("Lewati") }
+                    TextButton(onClick = { pendingImport = null }) { Text("Batal") }
+                }
+            }
+        )
     }
 
     toDelete?.let { f ->
