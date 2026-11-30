@@ -128,6 +128,22 @@ done
 [ -n "$FOUND" ] || { echo "Tidak ada paket qemu-user-static arm64 yang berisi binary qemu-i386 yang valid"; exit 1; }
 cp -L "$FOUND" "$DEST/libqemu-i386.so"
 
+if [ "$ABI" = "arm64" ]; then
+  echo ">> qemu-x86_64 (untuk server LAC, hanya arm64)"
+  FOUND64=""
+  while IFS= read -r Q; do
+    R=$(resolve_in_root "$Q" "$WORK/qemu")
+    if [ -f "$R" ] && is_target_elf "$R"; then
+      FOUND64="$R"
+      break
+    fi
+  done < <(find "$WORK/qemu" \( -type f -o -type l \) \
+             \( -name '*x86_64-binfmt-P' -o -name 'qemu-x86_64*' \))
+  [ -n "$FOUND64" ] || { echo "Binary qemu-x86_64 tidak ada di paket qemu-user-static"; exit 1; }
+  echo "   ditemukan: ${FOUND64#$WORK/qemu}"
+  cp -L "$FOUND64" "$DEST/libqemu-x86_64.so"
+fi
+
 ASSETS="$ROOT/app/src/main/assets"   # rootfs i386 + libatomic: sama untuk semua ABI
 mkdir -p "$ASSETS"
 
@@ -183,7 +199,7 @@ if command -v readelf >/dev/null; then
   SYS=" libc.so libdl.so libm.so liblog.so libz.so "
   MISSING=0
   for so in "$DEST"/*.so; do
-    case "$(basename "$so")" in libqemu-i386.so|libproot-loader.so) continue ;; esac
+    case "$(basename "$so")" in libqemu-i386.so|libqemu-x86_64.so|libproot-loader.so) continue ;; esac
     for need in $(readelf -d "$so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
       if [ -f "$DEST/$need" ] || [[ "$SYS" == *" $need "* ]]; then continue; fi
       echo "   KURANG: $(basename "$so") butuh $need"
