@@ -30,10 +30,19 @@ data class SetupStatus(
     val openMp: Boolean = false,
     val samp: Boolean = false,
     val db: Boolean = false,
-    val engine: ServerType = ServerType.OMP
+    val engine: ServerType = ServerType.OMP,
+    val lac: Boolean = false,
+    val lacQemu: Boolean = false,
+    val lacRootfs: Boolean = false
 ) {
-    val serverInstalled get() = if (engine == ServerType.SAMP) samp else openMp
-    val ready get() = binaries && gameRootfs && serverInstalled
+    val serverInstalled get() = when (engine) {
+        ServerType.OMP -> openMp
+        ServerType.SAMP -> samp
+        ServerType.LAC -> lac
+    }
+    val ready get() =
+        if (engine == ServerType.LAC) binaries && lacQemu && lacRootfs && lac
+        else binaries && gameRootfs && serverInstalled
 }
 
 object Controller {
@@ -70,7 +79,10 @@ object Controller {
             openMp = ServerType.OMP.installed,
             samp = ServerType.SAMP.installed,
             db = MariaDb.installed && MariaDb.initialized && MariaDb.phpMyAdminInstalled,
-            engine = Prefs.serverType
+            engine = Prefs.serverType,
+            lac = ServerType.LAC.installed,
+            lacQemu = Env.lacQemuOk(),
+            lacRootfs = LacInstaller.rootfsReady()
         )
     }
 
@@ -98,8 +110,19 @@ object Controller {
             return@withLock
         }
         val type = st.engine
-        if (!st.gameRootfs || !st.serverInstalled) {
-            gameLog.add(if (!st.gameRootfs) "[panel] Sistem dasar server belum siap. Selesaikan persiapan awal aplikasi." else "[panel] ${type.label} belum diunduh. Buka tab Setup.")
+        if (type == ServerType.LAC && !st.lacQemu) {
+            gameLog.add("[panel] qemu-x86_64 tidak ada di APK. LAC hanya jalan di APK arm64 hasil build terbaru.")
+            return@withLock
+        }
+        val rootfsOk = if (type == ServerType.LAC) st.lacRootfs else st.gameRootfs
+        if (!rootfsOk || !st.serverInstalled) {
+            gameLog.add(
+                when {
+                    type == ServerType.LAC && (!rootfsOk || !st.serverInstalled) -> "[panel] LAC belum diunduh. Buka tab Setup lalu tekan Unduh LAC."
+                    !rootfsOk -> "[panel] Sistem dasar server belum siap. Selesaikan persiapan awal aplikasi."
+                    else -> "[panel] ${type.label} belum diunduh. Buka tab Setup."
+                }
+            )
             return@withLock
         }
         gameState.value = RunState.STARTING
@@ -109,13 +132,26 @@ object Controller {
             syncServerConfig(type)
             OpenMpInstaller.fixPerms()
 
-            val pb = Proot.build(
-                Proot.Target.GAME, listOf("./${type.binary}"), "/server",
-                listOf(Env.serverDir.absolutePath to "/server")
-            )
+            val pb = if (type == ServerType.LAC) {
+                LacInstaller.fixPerms()
+                LacInstaller.dataDir.mkdirs()
+                File(Env.rootfsLac, "root/.config/unity3d/MA/LAC").mkdirs()
+                Proot.build(
+                    Proot.Target.LAC, listOf("./${type.binaryFile!!.name}"), "/server",
+                    listOf(
+                        Env.serverDir.absolutePath to "/server",
+                        LacInstaller.dataDir.absolutePath to LacInstaller.GUEST_DATA
+                    )
+                )
+            } else {
+                Proot.build(
+                    Proot.Target.GAME, listOf("./${type.binary}"), "/server",
+                    listOf(Env.serverDir.absolutePath to "/server")
+                )
+            }
             pb.redirectErrorStream(true)
             runningType = type
-            gameLog.add("[panel] Menjalankan ${type.binary} (${type.label}) di port ${Prefs.port}...")
+            gameLog.add("[panel] Menjalankan ${type.binaryFile?.name ?: type.binary} (${type.label}) di port ${Prefs.port}...")
             val p = pb.start()
             gameProc = p
             gameStdin = p.outputStream.bufferedWriter()
@@ -125,14 +161,17 @@ object Controller {
                 try { p.inputStream.bufferedReader().forEachLine { gameLog.add(it) } }
                 catch (_: java.io.IOException) { }
             }
-            if (type == ServerType.SAMP) {
-                thread(name = "samp-logtail", isDaemon = true) {
-                    tailFile(p, File(Env.serverDir, "server_log.txt"))
-                }
+            val tailTarget = when (type) {
+                ServerType.SAMP -> File(Env.serverDir, "server_log.txt")
+                ServerType.LAC -> File(LacInstaller.dataDir, "Player.log")
+                ServerType.OMP -> null
+            }
+            if (tailTarget != null) {
+                thread(name = "game-logtail", isDaemon = true) { tailFile(p, tailTarget) }
             }
             thread(name = "omp-wait", isDaemon = true) {
                 val code = runCatching { p.waitFor() }.getOrDefault(-1)
-                gameLog.add("[panel] ${type.binary} berhenti (exit $code)")
+                gameLog.add("[panel] ${type.binaryFile?.name ?: type.binary} berhenti (exit $code)")
                 if (gameProc === p) {
                     gameProc = null
                     gameStdin = null
@@ -172,8 +211,11 @@ object Controller {
         gameState.value = RunState.STOPPING
         val kids = pidOf(p)?.let { descendantsOf(it) }.orEmpty()
         try {
-            if (runningType == ServerType.SAMP) runCatching { rcon("exit") }
-            else runCatching { gameStdin?.apply { write("exit\n"); flush() } }
+            when (runningType) {
+                ServerType.SAMP -> runCatching { rcon("exit") }
+                ServerType.OMP -> runCatching { gameStdin?.apply { write("exit\n"); flush() } }
+                ServerType.LAC -> p.destroy() 
+            }
             if (!p.waitFor(8, TimeUnit.SECONDS)) {
                 p.destroy()
                 if (!p.waitFor(5, TimeUnit.SECONDS)) p.destroyForcibly()
@@ -203,8 +245,15 @@ object Controller {
         return out
     }
 
+    private const val LAC_NO_CONSOLE =
+        "[panel] LAC tidak punya console/RCON. Jadi admin lewat chat game: ketik /<admin code> (lihat Files > lacdata/ServerConfig.txt)."
+
     fun sendStdin(line: String) {
         gameLog.add("> $line")
+        if (runningType == ServerType.LAC && gameProc?.isAlive == true) {
+            gameLog.add(LAC_NO_CONSOLE)
+            return
+        }
         if (runningType == ServerType.SAMP && gameProc?.isAlive == true) {
             val out = rcon(line)
             if (out.isEmpty()) gameLog.add("[rcon] tidak ada balasan (RCON mati / password salah / server mati)")
@@ -221,6 +270,7 @@ object Controller {
 
     fun rcon(cmd: String): List<String> {
         val type = if (gameProc?.isAlive == true) runningType else Prefs.serverType
+        if (type == ServerType.LAC) return listOf(LAC_NO_CONSOLE)
         val pass = openServerConfig(type)?.rconPassword.orEmpty()
         return Samp.rcon(Prefs.port, pass, cmd)
     }
@@ -239,6 +289,17 @@ object Controller {
                 cfg.port = Prefs.port
                 cfg.ensureQuery()
                 if (cfg.ensureStrongRcon()) gameLog.add("[panel] Password RCON lemah diganti otomatis.")
+                cfg.save()
+            }
+            ServerType.LAC -> {
+                val f = type.configFile
+                if (!f.exists()) {
+                    f.parentFile?.mkdirs()
+                    f.writeText(LacInstaller.defaultConfig())
+                }
+                val cfg = LacConfig(f).load()
+                cfg.port = Prefs.port
+                if (cfg.ensureStrongRcon()) gameLog.add("[panel] Admin code lemah/default diganti otomatis (lihat lacdata/ServerConfig.txt).")
                 cfg.save()
             }
         }
@@ -377,6 +438,7 @@ object Controller {
                 val v = Prefs.sampVersion
                 SampInstaller.install(Prefs.sampUrl(v), v) { setupLog.add(it) }
             }
+            ServerType.LAC -> LacInstaller.install(Prefs.urlLac) { setupLog.add(it) }
         }
     }
 

@@ -53,6 +53,7 @@ fun SetupScreen() {
     var openMpUrl by remember { mutableStateOf(Prefs.urlOpenMp) }
     var sampUrl by remember { mutableStateOf(Prefs.urlSamp) }
     var sampDlUrl by remember { mutableStateOf(Prefs.urlSampDl) }
+    var lacUrl by remember { mutableStateOf(Prefs.urlLac) }
     var backups by remember { mutableStateOf(Controller.listBackups()) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
@@ -60,12 +61,19 @@ fun SetupScreen() {
     LaunchedEffect(busy, refreshTick) { Controller.refreshStatus(); backups = Controller.listBackups() }
 
     val isSamp = st.engine == ServerType.SAMP
-    val serverName = if (isSamp) "SA-MP ${sampVer.label}" else "open.mp"
+    val isLac = st.engine == ServerType.LAC
+    val serverName = when {
+        isSamp -> "SA-MP ${sampVer.label}"
+        isLac -> "LAC"
+        else -> "open.mp"
+    }
     val installedVersion = remember(st, sampVer, busy) {
         if (isSamp) SampInstaller.installedVersion() else null
     }
     val installed = st.serverInstalled
-    val readyToInstall = st.binaries && st.gameRootfs && !busy && game == RunState.STOPPED
+    val readyToInstall =
+        if (isLac) st.binaries && st.lacQemu && !busy && game == RunState.STOPPED
+        else st.binaries && st.gameRootfs && !busy && game == RunState.STOPPED
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
@@ -73,7 +81,7 @@ fun SetupScreen() {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Setup", style = MaterialTheme.typography.headlineMedium)
-            Text("Atur mesin server dan URL unduhan open.mp atau SA-MP.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Atur mesin server dan URL unduhan open.mp, SA-MP, atau LAC.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Card(
@@ -114,7 +122,8 @@ fun SetupScreen() {
                         Text(
                             when {
                                 !st.binaries -> "Komponen runtime belum tersedia di APK"
-                                !st.gameRootfs -> "Sistem dasar server belum disiapkan"
+                                isLac && !st.lacQemu -> "Runtime LAC (qemu x86_64) tidak ada di APK. LAC hanya untuk APK arm64"
+                                !isLac && !st.gameRootfs -> "Sistem dasar server belum disiapkan"
                                 isSamp && installedVersion == null -> "SA-MP belum diunduh"
                                 isSamp && installedVersion != sampVer -> "Terpasang SA-MP ${installedVersion?.label}; versi pilihan berbeda"
                                 installed -> "$serverName siap digunakan"
@@ -133,6 +142,15 @@ fun SetupScreen() {
                     Spacer(Modifier.padding(start = 4.dp))
                     Text(if (installed) "Update $serverName" else "Unduh $serverName")
                 }
+                if (isLac) {
+                    Text(
+                        "LAC (Los Angeles Crime Online) dijalankan lewat emulasi qemu x86_64, jadi lebih berat dan lambat daripada open.mp/SA-MP. " +
+                            "Unduhan pertama sekitar 150 MB server + rootfs Debian amd64, siapkan ruang kosong minimal 1 GB. " +
+                            "LAC tidak punya console/RCON: admin lewat chat game dengan mengetik /<admin code> (ada di Files > lacdata/ServerConfig.txt).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (busy) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.height(22.dp))
@@ -142,7 +160,7 @@ fun SetupScreen() {
                 if (game != RunState.STOPPED) {
                     Text("Hentikan server sebelum mengganti atau memperbarui mesin server.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-                if (!st.binaries || !st.gameRootfs) {
+                if (!st.binaries || (!isLac && !st.gameRootfs)) {
                     Text("Runtime dan sistem dasar disiapkan otomatis saat pertama kali aplikasi dijalankan. Pastikan proses persiapan awal sudah selesai.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -193,7 +211,7 @@ fun SetupScreen() {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("URL unduhan", style = MaterialTheme.typography.titleMedium)
-                Text("Masukkan direct URL arsip untuk mesin open.mp dan SA-MP saja.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Masukkan direct URL arsip untuk mesin open.mp, SA-MP, dan LAC saja.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(
                     value = openMpUrl,
                     onValueChange = { openMpUrl = it; Prefs.urlOpenMp = it.trim() },
@@ -215,10 +233,19 @@ fun SetupScreen() {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = lacUrl,
+                    onValueChange = { lacUrl = it; Prefs.urlLac = it.trim() },
+                    label = { Text("LAC Linux x86_64 (.zip)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedButton(onClick = {
                     openMpUrl = Prefs.DEF_OPENMP
                     sampUrl = Prefs.DEF_SAMP
                     sampDlUrl = Prefs.DEF_SAMP_DL
+                    lacUrl = Prefs.DEF_LAC
+                    Prefs.urlLac = lacUrl
                     Prefs.urlOpenMp = openMpUrl
                     Prefs.urlSamp = sampUrl
                     Prefs.urlSampDl = sampDlUrl

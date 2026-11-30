@@ -33,6 +33,7 @@ object DockerHub {
         repo: String,
         tag: String,
         dest: File,
+        arch: String = "386",
         onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }
     ) {
         val token = JSONObject(
@@ -48,12 +49,12 @@ object DockerHub {
             for (i in 0 until arr.length()) {
                 val m = arr.getJSONObject(i)
                 val pf = m.optJSONObject("platform")
-                if (pf != null && pf.optString("os") == "linux" && pf.optString("architecture") == "386") {
+                if (pf != null && pf.optString("os") == "linux" && pf.optString("architecture") == arch) {
                     digest = m.getString("digest")
                     break
                 }
             }
-            if (digest == null) throw IOException("Platform linux/386 tidak ada di $repo:$tag")
+            if (digest == null) throw IOException("Platform linux/$arch tidak ada di $repo:$tag")
             manifest = JSONObject(getText("$reg/manifests/$digest", token, ACCEPT))
         }
 

@@ -26,6 +26,7 @@ object Env {
 
     val rootfsGame: File get() = File(files, "rootfs/game")
     val rootfsDb: File get() = File(files, "rootfs/db")
+    val rootfsLac: File get() = File(files, "rootfs/lac")
     val serverDir: File get() = File(files, "server")
     val dbData: File get() = File(files, "db/data")
     val dbCredFile: File get() = File(files, "db/credentials.json")
@@ -48,6 +49,8 @@ object Env {
         dest.delete()
         return false
     }
+
+    fun lacQemuOk(): Boolean = nativeLib("libqemu-x86_64.so").exists()
 
     fun binariesOk(): Boolean =
         listOf("libproot.so", "libproot-loader.so", "libqemu-i386.so", "libtalloc.so").all { nativeLib(it).exists() }
@@ -72,6 +75,8 @@ object Prefs {
         "https://sa-mp.co.id/files/samp037svr_R2-2-1.tar.gz"
     const val DEF_SAMP_DL =
         "https://sa-mp.co.id/files/samp03DLsvr_R1.tar.gz"
+    const val DEF_LAC =
+        "https://lacrimesonline.com/builds/LAC/LAC_Linux_v1.9.9.zip"
     val DEF_ALPINE =
         "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/${BuildConfig.ALPINE_ARCH}/" +
             "alpine-minirootfs-3.20.3-${BuildConfig.ALPINE_ARCH}.tar.gz"
@@ -89,6 +94,9 @@ object Prefs {
     var urlSampDl: String
         get() = str("urlSampDl", DEF_SAMP_DL)
         set(v) = put("urlSampDl", v)
+    var urlLac: String
+        get() = str("urlLac", DEF_LAC)
+        set(v) = put("urlLac", v)
     var urlAlpine: String
         get() = str("urlAlpine", DEF_ALPINE)
         set(v) = put("urlAlpine", v)
@@ -112,7 +120,7 @@ object Prefs {
 }
 
 object Proot {
-    enum class Target { GAME, DB }
+    enum class Target { GAME, DB, LAC }
 
     fun build(
         target: Target,
@@ -121,7 +129,11 @@ object Proot {
         binds: List<Pair<String, String>> = emptyList()
     ): ProcessBuilder {
         Env.prepareDirs()
-        val rootfs = if (target == Target.GAME) Env.rootfsGame else Env.rootfsDb
+        val rootfs = when (target) {
+            Target.GAME -> Env.rootfsGame
+            Target.DB -> Env.rootfsDb
+            Target.LAC -> Env.rootfsLac
+        }
         val args = mutableListOf(
             Env.nativeLib("libproot.so").absolutePath,
             "--kill-on-exit", "--link2symlink", "-0",
@@ -131,6 +143,12 @@ object Proot {
         if (target == Target.GAME) {
             val extra = runCatching { File(Env.serverDir, "qemu-extra.txt").readText().trim() }.getOrDefault("")
             val q = Env.nativeLib("libqemu-i386.so").absolutePath + " -B 0x100000" +
+                if (extra.isNotEmpty()) " $extra" else ""
+            args += listOf("-q", q)
+        }
+        if (target == Target.LAC) {
+            val extra = runCatching { File(Env.serverDir, "qemu-extra-lac.txt").readText().trim() }.getOrDefault("")
+            val q = Env.nativeLib("libqemu-x86_64.so").absolutePath +
                 if (extra.isNotEmpty()) " $extra" else ""
             args += listOf("-q", q)
         }
