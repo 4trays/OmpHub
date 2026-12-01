@@ -76,6 +76,8 @@ object Prefs {
     const val DEF_SAMP_DL =
         "https://sa-mp.co.id/files/samp03DLsvr_R1.tar.gz"
     const val DEF_LAC =
+        "https://github.com/4trays/LAC-v1.9.9-Linux/releases/download/v1.9.9/LAC-v1.9.9.tar.gz"
+    private const val OLD_DEF_LAC =
         "https://lacrimesonline.com/builds/LAC/LAC_Linux_v1.9.9.zip"
     val DEF_ALPINE =
         "https://dl-cdn.alpinelinux.org/alpine/v3.20/releases/${BuildConfig.ALPINE_ARCH}/" +
@@ -95,7 +97,7 @@ object Prefs {
         get() = str("urlSampDl", DEF_SAMP_DL)
         set(v) = put("urlSampDl", v)
     var urlLac: String
-        get() = str("urlLac", DEF_LAC)
+        get() = str("urlLac", DEF_LAC).let { if (it == OLD_DEF_LAC) DEF_LAC else it }
         set(v) = put("urlLac", v)
     var urlAlpine: String
         get() = str("urlAlpine", DEF_ALPINE)

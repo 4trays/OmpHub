@@ -5,7 +5,7 @@ import java.io.File
 enum class ServerType(val label: String, val binary: String, val configName: String) {
     OMP("open.mp", "omp-server", "config.json"),
     SAMP("SA-MP", "samp03svr", "server.cfg"),
-    LAC("LAC", "LAC_Linux", "lacdata/ServerConfig.txt");
+    LAC("LAC", "LAC", "lacdata/ServerConfig.txt");
 
     val configFile: File get() = File(Env.serverDir, configName)
 
@@ -29,8 +29,11 @@ enum class SampVersion(val label: String, val code: String) {
     }
 }
 
-fun serverLabel(): String =
-    if (Prefs.serverType == ServerType.SAMP) "SA-MP ${Prefs.sampVersion.label}" else ServerType.OMP.label
+fun serverLabel(): String = when (Prefs.serverType) {
+    ServerType.SAMP -> "SA-MP ${Prefs.sampVersion.label}"
+    ServerType.LAC -> ServerType.LAC.label
+    ServerType.OMP -> ServerType.OMP.label
+}
 
 interface ServerConfig {
     var hostName: String
@@ -162,6 +165,14 @@ object SampInstaller {
 }
 
 
+/**
+ * Config LAC (Los Angeles Crime Online): format `key=value`, komentar diawali `#`.
+ * Dipetakan ke antarmuka ServerConfig:
+ *   hostName     -> username (akun host roleplay)
+ *   maxPlayers   -> max players
+ *   port         -> starting port
+ *   rconPassword -> admin code (LAC tidak punya RCON; admin lewat chat game: /<admin code>)
+ */
 class LacConfig(private val file: File) : ServerConfig {
     private var lines = mutableListOf<String>()
 
@@ -229,7 +240,7 @@ class LacConfig(private val file: File) : ServerConfig {
 }
 
 object LacInstaller {
-    private val BIN = Regex("LAC_Linux.*\\.x86_64")
+    private val BIN = Regex("LAC.*\\.x86_64")
     private const val DATA_DIR = "lacdata"
 
     const val GUEST_DATA = "/root/.config/unity3d/MA/LAC"
@@ -285,7 +296,6 @@ object LacInstaller {
         "ban days=90"
     ).joinToString("\n") + "\n"
 
-
     fun ensureRootfs(log: (String) -> Unit) {
         if (rootfsReady()) return
         check(Env.lacQemuOk()) { "qemu-x86_64 tidak ada di APK. LAC hanya jalan di APK arm64 hasil build dengan fetch-binaries.sh terbaru." }
@@ -315,6 +325,14 @@ object LacInstaller {
         check(staging.renameTo(Env.rootfsLac)) { "Gagal memindahkan rootfs LAC ke lokasi akhir" }
     }
 
+    private fun extractArchive(archive: File, dest: File) {
+        val isZip = archive.inputStream().use { it.read() == 0x50 && it.read() == 0x4B }
+        if (isZip) Zips.unzip(archive) { name -> Zips.safeResolve(dest, name) }
+        else Extractor.extractTar(archive, dest)
+    }
+
+    private fun isArchive(n: String) = n.endsWith(".zip") || n.endsWith(".tar.gz") || n.endsWith(".tgz")
+
     private fun findBinIn(dir: File): File? =
         dir.walkTopDown().firstOrNull { it.isFile && BIN.matches(it.name) }
 
@@ -325,7 +343,7 @@ object LacInstaller {
         deleteTree(tmp)
         tmp.mkdirs()
 
-        val archive = File(Env.dlDir, "lac.zip")
+        val archive = File(Env.dlDir, "lac.archive")
         log("Mengunduh server LAC dari $url")
         var lastPct = -1
         downloadFile(url, archive) { done, total ->
@@ -336,24 +354,26 @@ object LacInstaller {
         }
 
         log("Mengekstrak (sekitar 300 MB, bisa beberapa menit)...")
-        Zips.unzip(archive) { name -> Zips.safeResolve(tmp, name) }
+        extractArchive(archive, tmp)
         archive.delete()
 
         var bin = findBinIn(tmp)
         if (bin == null) {
-            val inner = tmp.walkTopDown().firstOrNull { it.isFile && it.name.endsWith(".zip") }
+            val inner = tmp.walkTopDown().firstOrNull { it.isFile && isArchive(it.name) }
             if (inner != null) {
-                log("Mengekstrak zip di dalam arsip: ${inner.name}")
+                log("Mengekstrak arsip di dalam arsip: ${inner.name}")
                 val dest = File(tmp, "_inner")
                 dest.mkdirs()
-                Zips.unzip(inner) { name -> Zips.safeResolve(dest, name) }
+                extractArchive(inner, dest)
                 inner.delete()
                 bin = findBinIn(dest)
             }
         }
-        bin ?: error("LAC_Linux_*.x86_64 tidak ada di arsip. Cek URL LAC di Setup.")
+        bin ?: error("Binary LAC (*.x86_64) tidak ada di arsip. Cek URL LAC di Setup.")
 
-        Env.serverDir.listFiles()?.filter { it.name.startsWith("LAC_Linux") }?.forEach { deleteTree(it) }
+        Env.serverDir.listFiles()
+            ?.filter { it.name.startsWith("LAC") && (BIN.matches(it.name) || it.name.endsWith("_Data")) }
+            ?.forEach { deleteTree(it) }
         bin.parentFile!!.listFiles()?.forEach { f ->
             if (f.name == DATA_DIR) return@forEach
             val t = File(Env.serverDir, f.name)

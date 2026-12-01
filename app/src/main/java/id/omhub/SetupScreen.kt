@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
@@ -257,6 +258,9 @@ fun SetupScreen() {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Aktivitas unduhan", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { copyText(ctx, "Log unduhan", log.joinToString("\n")) }, enabled = log.isNotEmpty()) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Salin log")
+                    }
                     OutlinedButton(onClick = { Controller.setupLog.clear() }, enabled = !busy) {
                         androidx.compose.material3.Icon(Icons.Default.Refresh, contentDescription = null)
                         Text(" Bersihkan")
