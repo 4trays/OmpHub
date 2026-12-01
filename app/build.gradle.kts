@@ -32,10 +32,16 @@ android {
         }
     }
 
+    val ksPath = System.getenv("KEYSTORE_FILE")
+    val hasReleaseKey = ksPath != null &&
+        file(ksPath).let { it.exists() && it.length() > 0 } &&
+        !System.getenv("KEY_ALIAS").isNullOrBlank() &&
+        !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank()
+
     signingConfigs {
         create("release") {
-            val ks = System.getenv("KEYSTORE_FILE")
-            if (ks != null) {
+            val ks = ksPath
+            if (hasReleaseKey && ks != null) {
                 storeFile = file(ks)
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
@@ -70,7 +76,7 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig =
-                if (System.getenv("KEYSTORE_FILE") != null) signingConfigs.getByName("release")
+                if (hasReleaseKey) signingConfigs.getByName("release")
                 else signingConfigs.getByName("debug")
         }
     }
