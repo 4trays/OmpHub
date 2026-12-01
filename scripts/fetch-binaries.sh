@@ -188,6 +188,69 @@ esac
 tar -tJf "$ASSETS/libatomic1-i386.tar.xz" > "$WORK/atomic.list"
 grep -q 'libatomic\.so\.1' "$WORK/atomic.list" || { echo "libatomic.so.1 tidak ada di arsip"; cat "$WORK/atomic.list"; exit 1; }
 
+echo ">> lac-mapsfix.so (shim LD_PRELOAD untuk LAC, dikompilasi di runner x86_64)"
+command -v gcc >/dev/null || { echo "Butuh 'gcc'"; exit 1; }
+cat > "$WORK/mapsfix.c" <<'MAPSFIX_EOF'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+/* qemu-user meniru /proc/self/maps sendiri dan crash (SIGSEGV addr 0x20).
+   Path /proc/thread-self/maps tidak dicegat qemu, jadi diteruskan ke kernel host. */
+static const char *fix(const char *p) {
+    if (p) {
+        if (strcmp(p, "/proc/self/maps") == 0) return "/proc/thread-self/maps";
+        if (strcmp(p, "/proc/self/smaps") == 0) return "/proc/thread-self/smaps";
+    }
+    return p;
+}
+
+#define DEF_OPEN(NAME) \
+int NAME(const char *p, int flags, ...) { \
+    static int (*real)(const char *, int, ...); \
+    unsigned int mode = 0; \
+    if (!real) real = dlsym(RTLD_NEXT, #NAME); \
+    if (flags & (O_CREAT | O_TMPFILE)) { \
+        va_list a; va_start(a, flags); mode = va_arg(a, unsigned int); va_end(a); \
+    } \
+    return real(fix(p), flags, mode); \
+}
+
+#define DEF_OPENAT(NAME) \
+int NAME(int dfd, const char *p, int flags, ...) { \
+    static int (*real)(int, const char *, int, ...); \
+    unsigned int mode = 0; \
+    if (!real) real = dlsym(RTLD_NEXT, #NAME); \
+    if (flags & (O_CREAT | O_TMPFILE)) { \
+        va_list a; va_start(a, flags); mode = va_arg(a, unsigned int); va_end(a); \
+    } \
+    return real(dfd, fix(p), flags, mode); \
+}
+
+#define DEF_FOPEN(NAME) \
+FILE *NAME(const char *p, const char *m) { \
+    static FILE *(*real)(const char *, const char *); \
+    if (!real) real = dlsym(RTLD_NEXT, #NAME); \
+    return real(fix(p), m); \
+}
+
+DEF_OPEN(open)
+DEF_OPEN(open64)
+DEF_OPEN(__open_2)
+DEF_OPEN(__open64_2)
+DEF_OPENAT(openat)
+DEF_OPENAT(openat64)
+DEF_OPENAT(__openat_2)
+DEF_OPENAT(__openat64_2)
+DEF_FOPEN(fopen)
+DEF_FOPEN(fopen64)
+MAPSFIX_EOF
+gcc -shared -fPIC -O2 -U_FORTIFY_SOURCE -o "$ASSETS/lac-mapsfix.so" "$WORK/mapsfix.c" -ldl
+[ -s "$ASSETS/lac-mapsfix.so" ] || { echo "Gagal mengompilasi lac-mapsfix.so"; exit 1; }
+
 ls -la "$ASSETS"
 
 chmod 755 "$DEST"/*.so
