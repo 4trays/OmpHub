@@ -197,9 +197,14 @@ cat > "$WORK/mapsfix.c" <<'MAPSFIX_EOF'
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <sys/resource.h>
 
 /* qemu-user meniru /proc/self/maps sendiri dan crash (SIGSEGV addr 0x20).
-   Path /proc/thread-self/maps tidak dicegat qemu, jadi diteruskan ke kernel host. */
+   1) pthread_getattr_np() glibc membaca /proc/self/maps lewat fopen internal (tidak bisa
+      di-interpose), jadi untuk thread utama diganti dengan perhitungan dari getrlimit.
+   2) open/fopen biasa dialihkan ke /proc/thread-self/maps yang tidak dicegat qemu. */
 static const char *fix(const char *p) {
     if (p) {
         if (strcmp(p, "/proc/self/maps") == 0) return "/proc/thread-self/maps";
@@ -247,8 +252,27 @@ DEF_OPENAT(__openat_2)
 DEF_OPENAT(__openat64_2)
 DEF_FOPEN(fopen)
 DEF_FOPEN(fopen64)
+
+extern void *__libc_stack_end;
+static pthread_t main_th;
+__attribute__((constructor)) static void mapsfix_init(void) { main_th = pthread_self(); }
+
+int pthread_getattr_np(pthread_t th, pthread_attr_t *attr) {
+    static int (*real)(pthread_t, pthread_attr_t *);
+    struct rlimit rl;
+    size_t size = 8u << 20;
+    uintptr_t top;
+    if (!real) real = dlsym(RTLD_NEXT, "pthread_getattr_np");
+    if (!pthread_equal(th, main_th)) return real(th, attr);
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && rl.rlim_cur >= (1u << 16))
+        size = (size_t)rl.rlim_cur;
+    if (size > (64u << 20)) size = 64u << 20;
+    top = ((uintptr_t)__libc_stack_end | 4095) + 1;
+    pthread_attr_init(attr);
+    return pthread_attr_setstack(attr, (void *)(top - size), size);
+}
 MAPSFIX_EOF
-gcc -shared -fPIC -O2 -U_FORTIFY_SOURCE -o "$ASSETS/lac-mapsfix.so" "$WORK/mapsfix.c" -ldl
+gcc -shared -fPIC -O2 -U_FORTIFY_SOURCE -o "$ASSETS/lac-mapsfix.so" "$WORK/mapsfix.c" -ldl -lpthread
 [ -s "$ASSETS/lac-mapsfix.so" ] || { echo "Gagal mengompilasi lac-mapsfix.so"; exit 1; }
 
 ls -la "$ASSETS"
