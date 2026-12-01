@@ -136,11 +136,14 @@ object Controller {
                 LacInstaller.fixPerms()
                 LacInstaller.dataDir.mkdirs()
                 File(Env.rootfsLac, "root/.config/unity3d/MA/LAC").mkdirs()
+                val extra = LacInstaller.extraArgs()
+                if (extra.isNotEmpty()) gameLog.add("[panel] Argumen LAC: ${extra.joinToString(" ")}")
                 Proot.build(
-                    Proot.Target.LAC, listOf("./${type.binaryFile!!.name}"), "/server",
+                    Proot.Target.LAC, listOf("./${type.binaryFile!!.name}") + extra, "/server",
                     listOf(
                         Env.serverDir.absolutePath to "/server",
-                        LacInstaller.dataDir.absolutePath to LacInstaller.GUEST_DATA
+                        LacInstaller.dataDir.absolutePath to LacInstaller.GUEST_DATA,
+                        LacInstaller.fakeCpuInfo().absolutePath to "/proc/cpuinfo"
                     )
                 )
             } else {

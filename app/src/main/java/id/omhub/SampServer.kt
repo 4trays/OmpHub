@@ -252,6 +252,45 @@ object LacInstaller {
 
     fun rootfsReady() = File(Env.rootfsLac, "usr/bin/env").exists()
 
+    fun extraArgs(): List<String> =
+        runCatching { File(Env.serverDir, "lac-args.txt").readText().trim().split(Regex("\\s+")) }
+            .getOrDefault(emptyList()).filter { it.isNotEmpty() }
+
+    fun fakeCpuInfo(): File {
+        val n = Runtime.getRuntime().availableProcessors().coerceIn(1, 16)
+        val flags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr " +
+            "sse sse2 syscall nx lm rep_good nopl cpuid pni cx16 hypervisor lahf_lm"
+        val sb = StringBuilder()
+        for (i in 0 until n) {
+            sb.append("processor\t: $i\n")
+            sb.append("vendor_id\t: GenuineIntel\n")
+            sb.append("cpu family\t: 6\n")
+            sb.append("model\t\t: 85\n")
+            sb.append("model name\t: Intel(R) Xeon(R) CPU @ 2.20GHz\n")
+            sb.append("stepping\t: 7\n")
+            sb.append("cpu MHz\t\t: 2200.000\n")
+            sb.append("cache size\t: 1024 KB\n")
+            sb.append("physical id\t: 0\n")
+            sb.append("siblings\t: $n\n")
+            sb.append("core id\t\t: $i\n")
+            sb.append("cpu cores\t: $n\n")
+            sb.append("apicid\t\t: $i\n")
+            sb.append("fpu\t\t: yes\n")
+            sb.append("fpu_exception\t: yes\n")
+            sb.append("cpuid level\t: 13\n")
+            sb.append("wp\t\t: yes\n")
+            sb.append("flags\t\t: $flags\n")
+            sb.append("bogomips\t: 4400.00\n")
+            sb.append("clflush size\t: 64\n")
+            sb.append("cache_alignment\t: 64\n")
+            sb.append("address sizes\t: 46 bits physical, 48 bits virtual\n\n")
+        }
+        val f = File(Env.tmpDir, "lac-cpuinfo")
+        f.parentFile?.mkdirs()
+        f.writeText(sb.toString())
+        return f
+    }
+
     fun fixPerms() {
         ServerType.LAC.binaryFile?.setExecutable(true, false)
     }
