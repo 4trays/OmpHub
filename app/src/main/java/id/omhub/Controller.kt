@@ -138,8 +138,15 @@ object Controller {
                 File(Env.rootfsLac, "root/.config/unity3d/MA/LAC").mkdirs()
                 val extra = LacInstaller.extraArgs()
                 if (extra.isNotEmpty()) gameLog.add("[panel] Argumen LAC: ${extra.joinToString(" ")}")
+                val preload = LacInstaller.installPreload()
+                gameLog.add(
+                    if (preload != null) "[panel] LD_PRELOAD $preload aktif (perbaikan /proc/self/maps)"
+                    else "[panel] lac-mapsfix.so tidak ada di APK, LAC jalan tanpa perbaikan /proc/self/maps"
+                )
+                val launch = (if (preload != null) listOf("LD_PRELOAD=$preload") else emptyList()) +
+                    listOf("./${type.binaryFile!!.name}") + extra
                 Proot.build(
-                    Proot.Target.LAC, listOf("./${type.binaryFile!!.name}") + extra, "/server",
+                    Proot.Target.LAC, launch, "/server",
                     listOf(
                         Env.serverDir.absolutePath to "/server",
                         LacInstaller.dataDir.absolutePath to LacInstaller.GUEST_DATA,
@@ -217,7 +224,7 @@ object Controller {
             when (runningType) {
                 ServerType.SAMP -> runCatching { rcon("exit") }
                 ServerType.OMP -> runCatching { gameStdin?.apply { write("exit\n"); flush() } }
-                ServerType.LAC -> p.destroy() 
+                ServerType.LAC -> p.destroy() // LAC tidak punya perintah exit; cukup SIGTERM
             }
             if (!p.waitFor(8, TimeUnit.SECONDS)) {
                 p.destroy()
