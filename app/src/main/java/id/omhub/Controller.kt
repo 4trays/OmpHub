@@ -48,7 +48,7 @@ data class SetupStatus(
 object Controller {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val gameLog = LogBuffer(1000)
+    val gameLog = LogBuffer(2000)
     val dbLog = LogBuffer(300)
     val setupLog = LogBuffer(600)
 
@@ -128,14 +128,13 @@ object Controller {
         gameState.value = RunState.STARTING
         try {
             if (type == ServerType.OMP) ensureGameDeps { gameLog.add(it) }
+            if (type == ServerType.LAC) LacInstaller.prepare()
 
             syncServerConfig(type)
             OpenMpInstaller.fixPerms()
 
             val pb = if (type == ServerType.LAC) {
                 LacInstaller.fixPerms()
-                LacInstaller.dataDir.mkdirs()
-                File(Env.rootfsLac, "root/.config/unity3d/MA/LAC").mkdirs()
                 val extra = LacInstaller.extraArgs()
                 if (extra.isNotEmpty()) gameLog.add("[panel] Argumen LAC: ${extra.joinToString(" ")}")
                 val preload = LacInstaller.installPreload()
@@ -143,13 +142,14 @@ object Controller {
                     if (preload != null) "[panel] LD_PRELOAD $preload aktif (perbaikan /proc/self/maps)"
                     else "[panel] lac-mapsfix.so tidak ada di APK, LAC jalan tanpa perbaikan /proc/self/maps"
                 )
-                val launch = (if (preload != null) listOf("LD_PRELOAD=$preload") else emptyList()) +
+                
+                val launch = listOf("HOME=/server") +
+                    (if (preload != null) listOf("LD_PRELOAD=$preload") else emptyList()) +
                     listOf("./${type.binaryFile!!.name}") + extra
                 Proot.build(
                     Proot.Target.LAC, launch, "/server",
                     listOf(
                         Env.serverDir.absolutePath to "/server",
-                        LacInstaller.dataDir.absolutePath to LacInstaller.GUEST_DATA,
                         LacInstaller.fakeCpuInfo().absolutePath to "/proc/cpuinfo"
                     )
                 )
@@ -160,6 +160,13 @@ object Controller {
                 )
             }
             pb.redirectErrorStream(true)
+            
+            val lacConsoleLog = File(LacInstaller.dataDir, "console.log")
+            if (type == ServerType.LAC) {
+                lacConsoleLog.parentFile?.mkdirs()
+                pb.redirectOutput(ProcessBuilder.Redirect.to(lacConsoleLog))
+                LacMonitor.reset()
+            }
             runningType = type
             gameLog.add("[panel] Menjalankan ${type.binaryFile?.name ?: type.binary} (${type.label}) di port ${Prefs.port}...")
             val p = pb.start()
@@ -167,17 +174,23 @@ object Controller {
             gameStdin = p.outputStream.bufferedWriter()
             gameStartedAt = SystemClock.elapsedRealtime()
             gameState.value = RunState.RUNNING
-            thread(name = "omp-log", isDaemon = true) {
-                try { p.inputStream.bufferedReader().forEachLine { gameLog.add(it) } }
-                catch (_: java.io.IOException) { }
+            if (type != ServerType.LAC) {
+                thread(name = "omp-log", isDaemon = true) {
+                    try { p.inputStream.bufferedReader().forEachLine { gameLog.add(it) } }
+                    catch (_: java.io.IOException) { }
+                }
             }
-            val tailTarget = when (type) {
-                ServerType.SAMP -> File(Env.serverDir, "server_log.txt")
-                ServerType.LAC -> File(LacInstaller.dataDir, "Player.log")
-                ServerType.OMP -> null
-            }
-            if (tailTarget != null) {
-                thread(name = "game-logtail", isDaemon = true) { tailFile(p, tailTarget) }
+            when (type) {
+                ServerType.SAMP -> thread(name = "game-logtail", isDaemon = true) {
+                    tailFile(p, File(Env.serverDir, "server_log.txt"))
+                }
+                ServerType.LAC -> thread(name = "lac-logtail", isDaemon = true) {
+                    tailFile(p, lacConsoleLog, fromStart = true) { line ->
+                        LacMonitor.onLine(line)
+                        if (!LacMonitor.isStackFrame(line)) gameLog.add(line)
+                    }
+                }
+                ServerType.OMP -> Unit
             }
             thread(name = "omp-wait", isDaemon = true) {
                 val code = runCatching { p.waitFor() }.getOrDefault(-1)
@@ -194,26 +207,40 @@ object Controller {
         }
     } }
     
-    private fun tailFile(p: Process, file: File) {
-        var pos = if (file.exists()) file.length() else 0L
-        while (p.isAlive) {
+    private fun tailFile(
+        p: Process,
+        file: File,
+        fromStart: Boolean = false,
+        onLine: (String) -> Unit = { gameLog.add(it) }
+    ) {
+        var pos = if (!fromStart && file.exists()) file.length() else 0L
+        var carry = ""
+        fun pump() {
             try {
                 val len = if (file.exists()) file.length() else 0L
-                if (len < pos) pos = 0
+                if (len < pos) { pos = 0; carry = "" }
                 if (len > pos) {
                     java.io.RandomAccessFile(file, "r").use { r ->
                         r.seek(pos)
-                        val buf = ByteArray((len - pos).toInt())
+                        val buf = ByteArray((len - pos).toInt().coerceAtMost(4_000_000))
                         r.readFully(buf)
-                        pos = len
-                        String(buf, Charsets.UTF_8).lines()
-                            .filter { it.isNotEmpty() }
-                            .forEach { gameLog.add(it) }
+                        pos += buf.size
+                        val parts = (carry + String(buf, Charsets.UTF_8)).split('\n')
+                        carry = parts.last() // baris terakhir mungkin belum lengkap
+                        for (i in 0 until parts.size - 1) {
+                            val l = parts[i].trimEnd('\r')
+                            if (l.isNotEmpty()) onLine(l)
+                        }
                     }
                 }
             } catch (_: Exception) { }
-            Thread.sleep(500)
         }
+        while (p.isAlive) {
+            pump()
+            Thread.sleep(400)
+        }
+        pump()
+        if (carry.isNotBlank()) onLine(carry)
     }
 
     suspend fun stopGame(): Unit = withContext(Dispatchers.IO) { gameLock.withLock {
@@ -256,7 +283,7 @@ object Controller {
     }
 
     private const val LAC_NO_CONSOLE =
-        "[panel] LAC tidak punya console/RCON. Jadi admin lewat chat game: ketik /<admin code> (lihat Files > lacdata/ServerConfig.txt)."
+        "[panel] LAC tidak punya console/RCON. Jadi admin lewat chat game: ketik /<admin code> (path files > .config/unity3d/MA/LAC/ServerConfig.txt)."
 
     fun sendStdin(line: String) {
         gameLog.add("> $line")
@@ -309,7 +336,7 @@ object Controller {
                 }
                 val cfg = LacConfig(f).load()
                 cfg.port = Prefs.port
-                if (cfg.ensureStrongRcon()) gameLog.add("[panel] Admin code lemah/default diganti otomatis (lihat lacdata/ServerConfig.txt).")
+                if (cfg.ensureStrongRcon()) gameLog.add("[panel] Admin code lemah/default diganti otomatis (lihat .config/unity3d/MA/LAC/ServerConfig.txt).")
                 cfg.save()
             }
         }

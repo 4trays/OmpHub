@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -250,22 +252,55 @@ fun FilesScreen() {
         Dialog(onDismissRequest = { editing = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
             SideEffect {
+                
+                dialogWindow?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
                 dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
+            var editName by remember(file) { mutableStateOf(file.name) }
             Surface(Modifier.fillMaxSize()) {
                 Column(
                     Modifier
                         .fillMaxSize()
+                        .statusBarsPadding()
                         .imePadding()
                         .navigationBarsPadding()
                         .padding(8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(file.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        OutlinedTextField(
+                            value = editName,
+                            onValueChange = { editName = it },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("Nama file") },
+                            textStyle = MaterialTheme.typography.bodyMedium
+                        )
                         IconButton(onClick = {
-                            runCatching { file.writeText(editText) }
-                                .onSuccess { scope.launch { toast(ctx, "Tersimpan") }; tick++ }
-                                .onFailure { scope.launch { toast(ctx, "Gagal simpan: ${it.message}") } }
+                            scope.launch(Dispatchers.IO) {
+                                val newName = editName.trim()
+                                val err = when {
+                                    newName.isEmpty() || newName == "." || newName == ".." ||
+                                        newName.contains('/') || newName.contains('\\') -> "Nama file tidak valid"
+                                    newName != file.name && File(file.parentFile, newName).exists() ->
+                                        "Sudah ada file bernama $newName"
+                                    else -> null
+                                }
+                                if (err != null) { toast(ctx, err); return@launch }
+                                var target = file
+                                runCatching {
+                                    file.writeText(editText)
+                                    if (newName != file.name) {
+                                        target = File(file.parentFile, newName)
+                                        check(file.renameTo(target)) { "ganti nama gagal" }
+                                    }
+                                }
+                                    .onSuccess {
+                                        editing = target
+                                        tick++
+                                        toast(ctx, if (target != file) "Tersimpan sebagai ${target.name}" else "Tersimpan")
+                                    }
+                                    .onFailure { toast(ctx, "Gagal simpan: ${it.message}") }
+                            }
                         }) { Icon(Icons.Default.Save, "Simpan") }
                         IconButton(onClick = { editing = null }) { Icon(Icons.Default.Close, "Tutup") }
                     }

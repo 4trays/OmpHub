@@ -70,6 +70,8 @@ fun DashboardScreen() {
     var queryMs by remember { mutableStateOf<Long?>(null) }
     var info by remember { mutableStateOf<Samp.Info?>(null) }
     var players by remember { mutableStateOf(emptyList<Samp.Player>()) }
+    var lacCfg by remember { mutableStateOf<LacSummary?>(null) }
+    val lacMon by LacMonitor.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         PerfMonitor.ensureStarted()
@@ -77,6 +79,12 @@ fun DashboardScreen() {
     }
     LaunchedEffect(game) {
         while (game == RunState.RUNNING) {
+            if (Prefs.serverType == ServerType.LAC) {
+                
+                lacCfg = withContext(Dispatchers.IO) { LacInstaller.readSummary() }
+                delay(3000)
+                continue
+            }
             val result = withContext(Dispatchers.IO) {
                 val started = System.nanoTime()
                 val serverInfo = Samp.info(Prefs.port)
@@ -91,9 +99,11 @@ fun DashboardScreen() {
         info = null
         players = emptyList()
         queryMs = null
+        lacCfg = if (Prefs.serverType == ServerType.LAC) withContext(Dispatchers.IO) { LacInstaller.readSummary() } else null
     }
 
     val running = game == RunState.RUNNING
+    val isLac = st.engine == ServerType.LAC
     val usedRam = (perf.memTotalKb - perf.memAvailKb).coerceAtLeast(0)
     val ramPct = if (perf.memTotalKb > 0) usedRam * 100f / perf.memTotalKb else 0f
     val diskUsed = (perf.diskTotalB - perf.diskFreeB).coerceAtLeast(0)
@@ -186,25 +196,45 @@ fun DashboardScreen() {
                     ) { Icon(Icons.Default.Refresh, contentDescription = "Restart") }
                 }
                 if (!st.ready) {
-                    Text("Mesin server belum siap. Buka tab Setup untuk mengunduh open.mp atau SA-MP.", color = MutedText, fontSize = 11.sp)
+                    Text("Mesin server belum siap. Buka tab Setup untuk mengunduh open.mp, SA-MP, atau LAC.", color = MutedText, fontSize = 11.sp)
                 }
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-            SmallStat("PLAYERS ONLINE", if (running && info != null) "${info!!.players}/${info!!.maxPlayers}" else "—", Modifier.weight(1f), Cyan)
-            SmallStat("QUERY PING", queryMs?.let { "$it ms" } ?: "—", Modifier.weight(1f), Violet)
+            if (isLac) {
+                SmallStat("PLAYERS ONLINE", if (running) "${lacMon.players}/${lacCfg?.max ?: "—"}" else "—", Modifier.weight(1f), Cyan)
+                SmallStat("MAP", lacCfg?.map ?: "—", Modifier.weight(1f), Violet)
+            } else {
+                SmallStat("PLAYERS ONLINE", if (running && info != null) "${info!!.players}/${info!!.maxPlayers}" else "—", Modifier.weight(1f), Cyan)
+                SmallStat("QUERY PING", queryMs?.let { "$it ms" } ?: "—", Modifier.weight(1f), Violet)
+            }
         }
 
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = PanelBg)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Text("Server information", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 val serverInfo = info
-                Text(if (running && serverInfo != null) serverInfo.name else if (running) "Menunggu respons query UDP…" else "Server belum aktif", color = Color(0xFFD9DEE5), fontSize = 13.sp)
+                Text(
+                    when {
+                        !running -> "Server belum aktif"
+                        isLac -> if (lacMon.started) "Server LAC aktif dan siap menerima pemain" else "Server LAC sedang memuat…"
+                        serverInfo != null -> serverInfo.name
+                        else -> "Menunggu respons query UDP…"
+                    },
+                    color = Color(0xFFD9DEE5), fontSize = 13.sp
+                )
                 InfoLine("Engine", st.engine.label)
                 InfoLine("UDP port", Prefs.port.toString())
-                InfoLine("Gamemode", serverInfo?.mode ?: "—")
-                InfoLine("Language", serverInfo?.language ?: "—")
+                if (isLac) {
+                    InfoLine("Map (gamemode)", lacCfg?.map ?: "—")
+                    InfoLine("Language", lacCfg?.language ?: "—")
+                    InfoLine("Max players", lacCfg?.max?.toString() ?: "—")
+                    if (running && lacMon.share.isNotBlank()) InfoLine("Server list", lacMon.share)
+                } else {
+                    InfoLine("Gamemode", serverInfo?.mode ?: "—")
+                    InfoLine("Language", serverInfo?.language ?: "—")
+                }
                 val ips = localIps()
                 if (ips.isNotEmpty()) InfoLine("LAN address", ips.joinToString { "$it:${Prefs.port}" })
                 InfoLine("Local", "127.0.0.1:${Prefs.port}")
@@ -221,8 +251,14 @@ fun DashboardScreen() {
         if (running) {
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = PanelBg)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Online players (${players.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    if (players.isEmpty()) Text("Belum ada pemain online.", color = MutedText, fontSize = 12.sp)
+                    Text("Online players (${if (isLac) lacMon.players else players.size})", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    if (isLac) {
+                        Text(
+                            if (lacMon.players > 0) "Jumlah dihitung dari log server. LAC tidak menyediakan daftar nama pemain."
+                            else "Belum ada pemain online.",
+                            color = MutedText, fontSize = 12.sp
+                        )
+                    } else if (players.isEmpty()) Text("Belum ada pemain online.", color = MutedText, fontSize = 12.sp)
                     players.forEach { player ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(player.name, Modifier.weight(1f), color = Color(0xFFE5E9EF), fontSize = 13.sp)

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -38,7 +39,7 @@ fun ConsoleScreen() {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var input by remember { mutableStateOf("") }
-    var mode by remember { mutableIntStateOf(0) } 
+    var mode by remember { mutableIntStateOf(0) } // 0 buat stdin, 1 buat RCON
 
     fun send() {
         val cmd = input.trim()
@@ -56,7 +57,7 @@ fun ConsoleScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(8.dp)) {
+    Column(Modifier.fillMaxSize().imePadding().padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("stdin") })
             FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("RCON") })

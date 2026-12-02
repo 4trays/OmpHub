@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -103,7 +104,7 @@ fun OmpRoot() {
                 }
             ) { padding ->
                 val setupBusy by Controller.setupBusy.collectAsState()
-                Column(Modifier.padding(padding).fillMaxSize()) {
+                Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
                     if (setupBusy) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text(

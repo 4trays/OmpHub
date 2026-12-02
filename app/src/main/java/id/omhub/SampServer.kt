@@ -1,15 +1,17 @@
 package id.omphub
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
 
 enum class ServerType(val label: String, val binary: String, val configName: String) {
     OMP("open.mp", "omp-server", "config.json"),
     SAMP("SA-MP", "samp03svr", "server.cfg"),
-    LAC("LAC", "LAC", "lacdata/ServerConfig.txt");
+    LAC("LAC", "LAC", ".config/unity3d/MA/LAC/ServerConfig.txt");
 
     val configFile: File get() = File(Env.serverDir, configName)
 
-    /** File executable server yang terpasang. LAC memakai nama berversi (LAC_Linux_v1.9.9.x86_64). */
+    
     val binaryFile: File? get() =
         if (this == LAC) LacInstaller.findBinary(Env.serverDir)
         else File(Env.serverDir, binary).takeIf { it.exists() }
@@ -242,27 +244,42 @@ class LacConfig(private val file: File) : ServerConfig {
 
 object LacInstaller {
     private val BIN = Regex("LAC.*\\.x86_64")
-    private const val DATA_DIR = "lacdata"
+    
+    private const val DATA_REL = ".config/unity3d/MA/LAC"
 
-    /** Path config/data Unity di dalam rootfs (di-bind ke folder server/lacdata agar ikut backup). */
-    const val GUEST_DATA = "/root/.config/unity3d/MA/LAC"
+    val dataDir: File get() = File(Env.serverDir, DATA_REL)
 
-    val dataDir: File get() = File(Env.serverDir, DATA_DIR)
+    
+    fun prepare() {
+        val old = File(Env.serverDir, "lacdata")
+        dataDir.mkdirs()
+        if (old.isDirectory) {
+            old.listFiles()?.forEach { f ->
+                val t = File(dataDir, f.name)
+                if (!t.exists()) f.renameTo(t)
+            }
+            if (old.listFiles().isNullOrEmpty()) old.delete()
+        }
+    }
+
+    fun readSummary(): LacSummary? {
+        val f = ServerType.LAC.configFile
+        if (!f.exists()) return null
+        val c = LacConfig(f).load()
+        return LacSummary(c.read("map name") ?: "—", c.read("server language") ?: "—", c.maxPlayers)
+    }
 
     fun findBinary(dir: File): File? =
         dir.listFiles()?.filter { it.isFile && BIN.matches(it.name) }?.maxByOrNull { it.lastModified() }
 
     fun rootfsReady() = File(Env.rootfsLac, "usr/bin/env").exists()
 
-    /** Argumen tambahan binary LAC dari server/lac-args.txt (contoh: -batchmode -nographics). */
+    
     fun extraArgs(): List<String> =
         runCatching { File(Env.serverDir, "lac-args.txt").readText().trim().split(Regex("\\s+")) }
             .getOrDefault(emptyList()).filter { it.isNotEmpty() }
 
-    /**
-     * /proc/cpuinfo HP berformat ARM (tanpa "model name" / "cpu MHz"), sehingga Unity membaca
-     * "Processor: n/a, 0 MHz". File ini meniru cpuinfo x86 dan di-bind ke /proc/cpuinfo di guest.
-     */
+    
     fun fakeCpuInfo(): File {
         val n = Runtime.getRuntime().availableProcessors().coerceIn(1, 16)
         val flags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr " +
@@ -302,10 +319,7 @@ object LacInstaller {
         ServerType.LAC.binaryFile?.setExecutable(true, false)
     }
 
-    /**
-     * qemu-user crash saat meniru /proc/self/maps. Shim LD_PRELOAD (aset lac-mapsfix.so) mengalihkan
-     * pembukaan file itu ke /proc/thread-self/maps. Mengembalikan path di dalam rootfs, atau null.
-     */
+    
     fun installPreload(): String? {
         val dest = File(Env.rootfsLac, "usr/lib/libmapsfix.so")
         if (!Env.copyAsset("lac-mapsfix.so", dest)) return null
@@ -353,7 +367,7 @@ object LacInstaller {
         "ban days=90"
     ).joinToString("\n") + "\n"
 
-    /** Rootfs Debian amd64 (glibc 2.36, cukup untuk binary Unity LAC yang butuh glibc >= 2.35). */
+    
     fun ensureRootfs(log: (String) -> Unit) {
         if (rootfsReady()) return
         check(Env.lacQemuOk()) { "qemu-x86_64 tidak ada di APK. LAC hanya jalan di APK arm64 hasil build dengan fetch-binaries.sh terbaru." }
@@ -383,7 +397,7 @@ object LacInstaller {
         check(staging.renameTo(Env.rootfsLac)) { "Gagal memindahkan rootfs LAC ke lokasi akhir" }
     }
 
-    /** Format arsip dikenali dari isinya: zip (awalan "PK") atau tar/tar.gz/tar.xz. */
+    
     private fun extractArchive(archive: File, dest: File) {
         val isZip = archive.inputStream().use { it.read() == 0x50 && it.read() == 0x4B }
         if (isZip) Zips.unzip(archive) { name -> Zips.safeResolve(dest, name) }
@@ -430,27 +444,65 @@ object LacInstaller {
         }
         bin ?: error("Binary LAC (*.x86_64) tidak ada di arsip. Cek URL LAC di Setup.")
 
-        // hapus build LAC lama (nama berversi), data & config di lacdata/ tidak disentuh
+        
         Env.serverDir.listFiles()
             ?.filter { it.name.startsWith("LAC") && (BIN.matches(it.name) || it.name.endsWith("_Data")) }
             ?.forEach { deleteTree(it) }
         bin.parentFile!!.listFiles()?.forEach { f ->
-            if (f.name == DATA_DIR) return@forEach
+          
+            if (f.name == "lacdata" || f.name == ".config" || f.name == "ServerConfig.txt") return@forEach
             val t = File(Env.serverDir, f.name)
             deleteTree(t)
             if (!f.renameTo(t)) f.copyRecursively(t, overwrite = true)
         }
 
-        dataDir.mkdirs()
+        prepare()
         val cfgFile = ServerType.LAC.configFile
         if (!cfgFile.exists()) cfgFile.writeText(defaultConfig())
         val cfg = LacConfig(cfgFile).load()
         cfg.port = Prefs.port
-        if (cfg.ensureStrongRcon()) log("Admin code baru di-generate (lihat Files > lacdata/ServerConfig.txt). Di game ketik /<admin code> di chat.")
+        if (cfg.ensureStrongRcon()) log("Admin code baru di-generate (lihat Files > .config/unity3d/MA/LAC/ServerConfig.txt). Di game ketik /<admin code> di chat.")
         cfg.save()
 
         fixPerms()
         deleteTree(tmp)
         log("LAC terpasang di ${Env.serverDir.absolutePath}")
+    }
+}
+
+
+data class LacSummary(val map: String, val language: String, val max: Int)
+
+
+object LacMonitor {
+    data class State(val started: Boolean = false, val players: Int = 0, val share: String = "")
+
+    val state = MutableStateFlow(State())
+
+    
+    private val FRAME = Regex("^[A-Za-z_<][\\w.<>`+$|\\[\\],]*:[\\w<>`.+$|]+\\(.*\\)$")
+    private val TAG = Regex("<[^>]*>")
+
+    fun reset() { state.value = State() }
+
+    fun isStackFrame(line: String) = FRAME.matches(line)
+
+    fun onLine(line: String) {
+        when {
+            line.startsWith("[NetworkManager] Server Started") ->
+                state.update { it.copy(started = true) }
+            line.startsWith("[NetworkManager] Player Connected: ") -> {
+                if (line.substringAfter(": ").trim() != "localhost")
+                    state.update { it.copy(players = it.players + 1) }
+            }
+            line.startsWith("[NetworkManager] Server disconnected: ") -> {
+                if (line.substringAfter(": ").trim() != "localhost")
+                    state.update { it.copy(players = (it.players - 1).coerceAtLeast(0)) }
+            }
+            line.startsWith("[ShareServer] (") -> {
+                val status = line.substringAfter("(").substringBeforeLast(")").replace(TAG, "").trim()
+                state.update { it.copy(share = status) }
+            }
+        }
     }
 }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -51,18 +53,21 @@ fun StateChip(label: String, state: RunState) {
 @Composable
 fun LogView(lines: List<String>, modifier: Modifier = Modifier) {
     val listState = rememberLazyListState()
-    LaunchedEffect(lines.size) {
+    LaunchedEffect(lines) {
         if (lines.isNotEmpty()) listState.scrollToItem(lines.lastIndex)
     }
-    SelectionContainer(modifier) {
-        LazyColumn(Modifier.fillMaxSize(), state = listState) {
-            items(lines.size) { i ->
-                Text(
-                    lines[i],
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp
-                )
+    
+    Box(modifier.clipToBounds()) {
+        SelectionContainer {
+            LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                items(lines.size) { i ->
+                    Text(
+                        lines[i],
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
+                    )
+                }
             }
         }
     }

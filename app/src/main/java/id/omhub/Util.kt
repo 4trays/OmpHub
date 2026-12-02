@@ -27,11 +27,39 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+
 class LogBuffer(private val max: Int = 800) {
     private val _lines = MutableStateFlow<List<String>>(emptyList())
     val lines: StateFlow<List<String>> = _lines
-    fun add(line: String) { _lines.update { (it + line).takeLast(max) } }
-    fun clear() { _lines.value = emptyList() }
+    private val buf = ArrayDeque<String>()
+    private var pending = false
+
+    fun add(line: String) {
+        synchronized(buf) {
+            buf.addLast(line)
+            while (buf.size > max) buf.removeFirst()
+            if (pending) return
+            pending = true
+        }
+        FLUSHER.schedule({ publish() }, 120, TimeUnit.MILLISECONDS)
+    }
+
+    private fun publish() {
+        val snap = synchronized(buf) { pending = false; buf.toList() }
+        _lines.value = snap
+    }
+
+    fun clear() {
+        synchronized(buf) { buf.clear(); pending = false }
+        _lines.value = emptyList()
+    }
+
+    private companion object {
+        val FLUSHER: java.util.concurrent.ScheduledExecutorService =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "log-flush").apply { isDaemon = true }
+            }
+    }
 }
 
 data class CmdResult(val exit: Int, val output: String) {
