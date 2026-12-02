@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -81,15 +84,23 @@ private fun displayName(ctx: android.content.Context, uri: Uri): String {
     return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
 }
 
+private object FilesNav {
+    val cwd = mutableStateOf<File>(Env.serverDir)
+    val editing = mutableStateOf<File?>(null)
+    val editText = mutableStateOf("")
+    val editName = mutableStateOf("")
+}
+
 @Composable
 fun FilesScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val root = Env.serverDir
-    var cwd by remember { mutableStateOf(root) }
+    var cwd by FilesNav.cwd
+    SideEffect { if (!cwd.isDirectory || !cwd.path.startsWith(root.path)) cwd = root }
     var tick by remember { mutableIntStateOf(0) }
-    var editing by remember { mutableStateOf<File?>(null) }
-    var editText by remember { mutableStateOf("") }
+    var editing by FilesNav.editing
+    var editText by FilesNav.editText
     var toDelete by remember { mutableStateOf<File?>(null) }
     var newName by remember { mutableStateOf<Boolean?>(null) }
     var nameInput by remember { mutableStateOf("") }
@@ -143,45 +154,34 @@ fun FilesScreen() {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(
                 onClick = { cwd.parentFile?.let { cwd = it } },
-                enabled = cwd != root
+                enabled = cwd != root,
+                modifier = Modifier.size(40.dp)
             ) { Icon(Icons.Default.ArrowBack, "Naik") }
-            Text(
-                "/" + cwd.relativeTo(root).path,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleSmall
-            )
-            IconButton(onClick = { picker.launch(arrayOf("*/*")) }) { Icon(Icons.Default.Upload, "Unggah") }
-            IconButton(onClick = { newName = true; nameInput = "" }) { Icon(Icons.Default.Add, "Folder baru") }
-            IconButton(onClick = { newName = false; nameInput = "" }) { Icon(Icons.Default.Description, "File baru") }
-            IconButton(onClick = { tick++ }) { Icon(Icons.Default.Refresh, "Muat ulang") }
-        }
-        HorizontalDivider()
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedButton(
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.UploadFile, "Unggah file ke folder ini")
+            }
+            IconButton(
                 onClick = { exporter.launch(FileBackup.suggestedName()) },
                 enabled = backupBusy == null,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                Icon(Icons.Default.FileDownload, contentDescription = null)
-                Text(" Export File")
-            }
-            OutlinedButton(
+                modifier = Modifier.size(40.dp)
+            ) { Icon(Icons.Default.FileDownload, "Export file (ZIP)") }
+            IconButton(
                 onClick = { importer.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
                 enabled = backupBusy == null && game == RunState.STOPPED,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                Icon(Icons.Default.FileUpload, contentDescription = null)
-                Text(" Import File")
-            }
+                modifier = Modifier.size(40.dp)
+            ) { Icon(Icons.Default.FileUpload, "Import file (ZIP)") }
+            IconButton(onClick = { newName = true; nameInput = "" }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Folder baru") }
+            IconButton(onClick = { newName = false; nameInput = "" }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Description, "File baru") }
+            IconButton(onClick = { tick++ }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Refresh, "Muat ulang") }
         }
+        Text(
+            "/" + cwd.relativeTo(root).path,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleSmall
+        )
         if (game != RunState.STOPPED) {
             Text(
                 "Hentikan server sebelum import.",
@@ -215,6 +215,7 @@ fun FilesScreen() {
                             scope.launch { toast(ctx, "File biner / terlalu besar untuk diedit") }
                         } else {
                             editText = f.readText()
+                            FilesNav.editName.value = f.name
                             editing = f
                         }
                     }.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -248,71 +249,58 @@ fun FilesScreen() {
         }
     }
 
+    BackHandler(enabled = editing != null) { editing = null }
+
     editing?.let { file ->
-        Dialog(onDismissRequest = { editing = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-            SideEffect {
-                
-                dialogWindow?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
-                dialogWindow?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            }
-            var editName by remember(file) { mutableStateOf(file.name) }
-            Surface(Modifier.fillMaxSize()) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .imePadding()
-                        .navigationBarsPadding()
-                        .padding(8.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = editName,
-                            onValueChange = { editName = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("Nama file") },
-                            textStyle = MaterialTheme.typography.bodyMedium
-                        )
-                        IconButton(onClick = {
-                            scope.launch(Dispatchers.IO) {
-                                val newName = editName.trim()
-                                val err = when {
-                                    newName.isEmpty() || newName == "." || newName == ".." ||
-                                        newName.contains('/') || newName.contains('\\') -> "Nama file tidak valid"
-                                    newName != file.name && File(file.parentFile, newName).exists() ->
-                                        "Sudah ada file bernama $newName"
-                                    else -> null
-                                }
-                                if (err != null) { toast(ctx, err); return@launch }
-                                var target = file
-                                runCatching {
-                                    file.writeText(editText)
-                                    if (newName != file.name) {
-                                        target = File(file.parentFile, newName)
-                                        check(file.renameTo(target)) { "ganti nama gagal" }
-                                    }
-                                }
-                                    .onSuccess {
-                                        editing = target
-                                        tick++
-                                        toast(ctx, if (target != file) "Tersimpan sebagai ${target.name}" else "Tersimpan")
-                                    }
-                                    .onFailure { toast(ctx, "Gagal simpan: ${it.message}") }
-                            }
-                        }) { Icon(Icons.Default.Save, "Simpan") }
-                        IconButton(onClick = { editing = null }) { Icon(Icons.Default.Close, "Tutup") }
-                    }
+        var editName by FilesNav.editName
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().imePadding().padding(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
-                        value = editText,
-                        onValueChange = { editText = it },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                        value = editName,
+                        onValueChange = { editName = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("Nama file") },
+                        textStyle = MaterialTheme.typography.bodyMedium
                     )
+                    IconButton(onClick = {
+                        scope.launch(Dispatchers.IO) {
+                            val newFileName = editName.trim()
+                            val err = when {
+                                newFileName.isEmpty() || newFileName == "." || newFileName == ".." ||
+                                    newFileName.contains('/') || newFileName.contains('\\') -> "Nama file tidak valid"
+                                newFileName != file.name && File(file.parentFile, newFileName).exists() ->
+                                    "Sudah ada file bernama $newFileName"
+                                else -> null
+                            }
+                            if (err != null) { toast(ctx, err); return@launch }
+                            var target = file
+                            runCatching {
+                                file.writeText(editText)
+                                if (newFileName != file.name) {
+                                    target = File(file.parentFile, newFileName)
+                                    check(file.renameTo(target)) { "ganti nama gagal" }
+                                }
+                            }
+                                .onSuccess {
+                                    editing = target
+                                    tick++
+                                    toast(ctx, if (target != file) "Tersimpan sebagai ${target.name}" else "Tersimpan")
+                                }
+                                .onFailure { toast(ctx, "Gagal simpan: ${it.message}") }
+                        }
+                    }) { Icon(Icons.Default.Save, "Simpan") }
+                    IconButton(onClick = { editing = null }) { Icon(Icons.Default.Close, "Tutup") }
                 }
+                OutlinedTextField(
+                    value = editText,
+                    onValueChange = { editText = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                )
             }
         }
     }
