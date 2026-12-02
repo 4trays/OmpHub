@@ -76,7 +76,7 @@ object Prefs {
     const val DEF_SAMP_DL =
         "https://sa-mp.co.id/files/samp03DLsvr_R1.tar.gz"
     const val DEF_LAC =
-        "https://github.com/4trays/LAC-v1.9.9-Linux/releases/download/v1.9.9/LAC-v1.9.9.tar.gz"
+        "https://github.com/4trays/LAC-v1.9.9-Linux/releases/download/v1.9.9_R2/LAC-v1.9.9_R2.tar.gz"
     private const val OLD_DEF_LAC =
         "https://lacrimesonline.com/builds/LAC/LAC_Linux_v1.9.9.zip"
     val DEF_ALPINE =
