@@ -1,5 +1,7 @@
 package id.omphub
 
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -236,8 +238,12 @@ fun DashboardScreen() {
                     InfoLine("Language", serverInfo?.language ?: "—")
                 }
                 val ips = localIps()
-                if (ips.isNotEmpty()) InfoLine("LAN address", ips.joinToString { "$it:${Prefs.port}" })
-                InfoLine("Local", "127.0.0.1:${Prefs.port}")
+                if (ips.isNotEmpty()) {
+                    val lan = ips.joinToString { "$it:${Prefs.port}" }
+                    InfoLineCopy("LAN address", lan) { copyText(ctx, "LAN address", lan) }
+                }
+                val local = "127.0.0.1:${Prefs.port}"
+                InfoLineCopy("Local", local) { copyText(ctx, "Local address", local) }
             }
         }
 
@@ -293,6 +299,17 @@ private fun SmallStat(label: String, value: String, modifier: Modifier, accent: 
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(label, color = MutedText, fontSize = 9.sp, letterSpacing = 1.sp)
             Text(value, color = accent, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun InfoLineCopy(label: String, value: String, onCopy: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = MutedText, fontSize = 12.sp)
+        Text(value, color = Color(0xFFDCE1E7), fontSize = 12.sp)
+        IconButton(onClick = onCopy, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Default.ContentCopy, "Salin $label", Modifier.size(16.dp), tint = MutedText)
         }
     }
 }

@@ -145,7 +145,9 @@ fun SetupScreen() {
                 }
                 if (isLac) {
                     Text(
-                        "LAC: akses admin melalui chat in-game dengan mengetik /<admin code> (path files > .config/unity3d/MA/LAC/ServerConfig.txt).",
+                        "LAC (Los Angeles Crime Online) dijalankan lewat emulasi qemu x86_64, jadi lebih berat dan lambat daripada open.mp/SA-MP. " +
+                            "Unduhan pertama sekitar 150 MB server + rootfs Debian amd64, siapkan ruang kosong minimal 1 GB. " +
+                            "LAC tidak punya console/RCON: admin lewat chat game dengan mengetik /<admin code> (ada di Files > .config/unity3d/MA/LAC/ServerConfig.txt).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -161,6 +163,26 @@ fun SetupScreen() {
                 }
                 if (!st.binaries || (!isLac && !st.gameRootfs)) {
                     Text("Runtime dan sistem dasar disiapkan otomatis saat pertama kali aplikasi dijalankan. Pastikan proses persiapan awal sudah selesai.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Aktivitas unduhan", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { copyText(ctx, "Log unduhan", log.joinToString("\n")) }, enabled = log.isNotEmpty()) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Salin log")
+                    }
+                    OutlinedButton(onClick = { Controller.setupLog.clear() }, enabled = !busy) {
+                        androidx.compose.material3.Icon(Icons.Default.Refresh, contentDescription = null)
+                        Text(" Bersihkan")
+                    }
+                }
+                if (log.isEmpty()) {
+                    Text("Belum ada aktivitas. Pilih mesin server lalu tekan Unduh.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LogView(log, Modifier.fillMaxWidth().height(230.dp))
                 }
             }
         }
@@ -235,7 +257,7 @@ fun SetupScreen() {
                 OutlinedTextField(
                     value = lacUrl,
                     onValueChange = { lacUrl = it; Prefs.urlLac = it.trim() },
-                    label = { Text("LAC v1.9.9 Linux x86_64 (.tar.gz)") },
+                    label = { Text("LAC Linux x86_64 (.zip)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -252,24 +274,5 @@ fun SetupScreen() {
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Aktivitas unduhan", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { copyText(ctx, "Log unduhan", log.joinToString("\n")) }, enabled = log.isNotEmpty()) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Salin log")
-                    }
-                    OutlinedButton(onClick = { Controller.setupLog.clear() }, enabled = !busy) {
-                        androidx.compose.material3.Icon(Icons.Default.Refresh, contentDescription = null)
-                        Text(" Bersihkan")
-                    }
-                }
-                if (log.isEmpty()) {
-                    Text("Belum ada aktivitas. Pilih mesin server lalu tekan Unduh.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    LogView(log, Modifier.fillMaxWidth().height(230.dp))
-                }
-            }
-        }
     }
 }

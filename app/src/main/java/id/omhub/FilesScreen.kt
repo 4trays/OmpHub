@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -44,6 +45,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,6 +90,25 @@ private fun displayName(ctx: android.content.Context, uri: Uri): String {
     return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
 }
 
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TipIconButton(
+    tip: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(tip) } },
+        state = rememberTooltipState()
+    ) {
+        IconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
+    }
+}
+
 private object FilesNav {
     val cwd = mutableStateOf<File>(Env.serverDir)
     val editing = mutableStateOf<File?>(null)
@@ -104,6 +129,8 @@ fun FilesScreen() {
     var toDelete by remember { mutableStateOf<File?>(null) }
     var newName by remember { mutableStateOf<Boolean?>(null) }
     var nameInput by remember { mutableStateOf("") }
+    var renaming by remember { mutableStateOf<File?>(null) }
+    var renameInput by remember { mutableStateOf("") }
 
     val game by Controller.gameState.collectAsStateWithLifecycle()
     var backupBusy by remember { mutableStateOf<String?>(null) }
@@ -152,28 +179,39 @@ fun FilesScreen() {
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
+            TipIconButton(
+                tip = "Naik ke folder induk",
                 onClick = { cwd.parentFile?.let { cwd = it } },
                 enabled = cwd != root,
                 modifier = Modifier.size(40.dp)
             ) { Icon(Icons.Default.ArrowBack, "Naik") }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.UploadFile, "Unggah file ke folder ini")
-            }
-            IconButton(
+            TipIconButton(
+                tip = "Impor file: menambahkan file satuan atau hasil kompresi (ZIP, TAR.GZ) dari HP ke folder ini",
+                onClick = { picker.launch(arrayOf("*/*")) },
+                modifier = Modifier.size(40.dp)
+            ) { Icon(Icons.Default.UploadFile, "Impor file ke folder ini") }
+            TipIconButton(
+                tip = "Ekspor file: menyimpan seluruh isi folder server sebagai satu file ZIP ke HP",
                 onClick = { exporter.launch(FileBackup.suggestedName()) },
                 enabled = backupBusy == null,
                 modifier = Modifier.size(40.dp)
-            ) { Icon(Icons.Default.FileDownload, "Export file (ZIP)") }
-            IconButton(
-                onClick = { importer.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
-                enabled = backupBusy == null && game == RunState.STOPPED,
+            ) { Icon(Icons.Default.FileDownload, "Ekspor file (ZIP)") }
+            TipIconButton(
+                tip = "Tambah folder baru di folder ini",
+                onClick = { newName = true; nameInput = "" },
                 modifier = Modifier.size(40.dp)
-            ) { Icon(Icons.Default.FileUpload, "Import file (ZIP)") }
-            IconButton(onClick = { newName = true; nameInput = "" }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Add, "Folder baru") }
-            IconButton(onClick = { newName = false; nameInput = "" }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Description, "File baru") }
-            IconButton(onClick = { tick++ }, modifier = Modifier.size(40.dp)) { Icon(Icons.Default.Refresh, "Muat ulang") }
+            ) { Icon(Icons.Default.Add, "Folder baru") }
+            TipIconButton(
+                tip = "Tambah file teks baru (kosong) di folder ini",
+                onClick = { newName = false; nameInput = "" },
+                modifier = Modifier.size(40.dp)
+            ) { Icon(Icons.Default.Description, "File baru") }
+            TipIconButton(
+                tip = "Muat ulang daftar file",
+                onClick = { tick++ },
+                modifier = Modifier.size(40.dp)
+            ) { Icon(Icons.Default.Refresh, "Muat ulang") }
         }
         Text(
             "/" + cwd.relativeTo(root).path,
@@ -182,14 +220,6 @@ fun FilesScreen() {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleSmall
         )
-        if (game != RunState.STOPPED) {
-            Text(
-                "Hentikan server sebelum import.",
-                modifier = Modifier.padding(horizontal = 12.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
         backupBusy?.let {
             Row(
                 Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -229,8 +259,9 @@ fun FilesScreen() {
                     }
                     val isTar = f.name.endsWith(".tar.gz") || f.name.endsWith(".tgz") ||
                         f.name.endsWith(".tar.xz") || f.name.endsWith(".tar")
-                    if (f.isFile && (f.name.endsWith(".zip") || isTar)) {
-                        IconButton(onClick = {
+                    val isArchive = f.isFile && (f.name.endsWith(".zip") || isTar)
+                    if (isArchive) {
+                        TipIconButton(tip = "Ekstrak (unzip) arsip ini ke folder saat ini", onClick = {
                             scope.launch(Dispatchers.IO) {
                                 runCatching {
                                     if (isTar) Extractor.extractTar(f, cwd)
@@ -240,8 +271,15 @@ fun FilesScreen() {
                                     .onFailure { toast(ctx, "Unzip gagal: ${it.message}") }
                             }
                         }) { Icon(Icons.Default.Archive, "Unzip") }
+                    } else {
+                        TipIconButton(
+                            tip = if (f.isDirectory) "Ganti nama folder ini" else "Ganti nama file ini",
+                            onClick = { renameInput = f.name; renaming = f }
+                        ) { Icon(Icons.Default.DriveFileRenameOutline, "Ganti nama") }
                     }
-                    IconButton(onClick = { toDelete = f }) { Icon(Icons.Default.Delete, "Hapus") }
+                    TipIconButton(tip = "Hapus permanen (folder beserta isinya)", onClick = { toDelete = f }) {
+                        Icon(Icons.Default.Delete, "Hapus")
+                    }
                 }
                 HorizontalDivider()
                 }
@@ -344,6 +382,44 @@ fun FilesScreen() {
                     TextButton(onClick = { pendingImport = null }) { Text("Batal") }
                 }
             }
+        )
+    }
+
+    renaming?.let { f ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text(if (f.isDirectory) "Ganti nama folder" else "Ganti nama file") },
+            text = {
+                OutlinedTextField(
+                    value = renameInput,
+                    onValueChange = { renameInput = it },
+                    singleLine = true,
+                    label = { Text("Nama baru") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val n = renameInput.trim()
+                    val err = when {
+                        n.isEmpty() || n == "." || n == ".." || n.contains('/') || n.contains('\\') -> "Nama tidak valid"
+                        n != f.name && File(f.parentFile, n).exists() -> "Sudah ada \"$n\" di folder ini"
+                        else -> null
+                    }
+                    if (err != null) {
+                        scope.launch { toast(ctx, err) }
+                    } else {
+                        renaming = null
+                        if (n != f.name) {
+                            scope.launch(Dispatchers.IO) {
+                                val ok = f.renameTo(File(f.parentFile, n))
+                                tick++
+                                toast(ctx, if (ok) "Diganti menjadi $n" else "Ganti nama gagal")
+                            }
+                        }
+                    }
+                }) { Text("Ganti") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Batal") } }
         )
     }
 
