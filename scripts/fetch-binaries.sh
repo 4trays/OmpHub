@@ -60,13 +60,22 @@ echo ">> qemu-user-static ($DEB_ARCH)"
 
 QEMU_SOURCE="${QEMU_SOURCE:-ubuntu}"
 case "$QEMU_SOURCE" in
-  ubuntu) BASE="https://ports.ubuntu.com/ubuntu-ports/pool/universe/q/qemu"
+  ubuntu) MIRRORS="https://ports.ubuntu.com/ubuntu-ports/pool/universe/q/qemu http://ports.ubuntu.com/ubuntu-ports/pool/universe/q/qemu https://mirrors.ustc.edu.cn/ubuntu-ports/pool/universe/q/qemu https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/pool/universe/q/qemu https://mirrors.ocf.berkeley.edu/ubuntu-ports/pool/universe/q/qemu"
           command -v zstd >/dev/null || { echo "Butuh 'zstd' untuk paket Ubuntu"; exit 1; } ;;
-  debian) BASE="https://deb.debian.org/debian/pool/main/q/qemu" ;;
+  debian) MIRRORS="https://deb.debian.org/debian/pool/main/q/qemu" ;;
   *) echo "QEMU_SOURCE harus debian atau ubuntu"; exit 1 ;;
 esac
-echo "   sumber: $QEMU_SOURCE ($BASE)"
-ALL=$(curl -fsSL "$BASE/" | grep -o "qemu-user-static_[^\"]*_${DEB_ARCH}\\.deb" | sort -uV | tac)
+
+
+ALL=""
+BASE=""
+for M in $MIRRORS; do
+  echo "   sumber: $QEMU_SOURCE ($M)"
+  ALL=$(curl -fsSL --retry 2 "$M/" 2>/dev/null | grep -o "qemu-user-static_[^\"]*_${DEB_ARCH}\\.deb" | sort -uV | tac || true)
+  if [ -n "$ALL" ]; then BASE="$M"; break; fi
+  echo "   mirror ini gagal/kosong, coba berikutnya"
+done
+[ -n "$BASE" ] || { echo "Semua mirror qemu-user-static gagal diakses"; exit 1; }
 echo "   versi tersedia:"; echo "$ALL" | sed 's/^/     /'
 
 if [ -n "${QEMU_VERSION:-}" ]; then
@@ -144,7 +153,7 @@ if [ "$ABI" = "arm64" ]; then
   cp -L "$FOUND64" "$DEST/libqemu-x86_64.so"
 fi
 
-ASSETS="$ROOT/app/src/main/assets"   # rootfs i386 + libatomic: sama untuk semua ABI
+ASSETS="$ROOT/app/src/main/assets"   
 mkdir -p "$ASSETS"
 
 echo ">> Rootfs Debian i386 (bundel APK, dari Docker Hub)"
