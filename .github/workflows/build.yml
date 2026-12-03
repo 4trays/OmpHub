@@ -1,7 +1,7 @@
 name: build-apk
 on:
   push:
-    branches: []
+    branches: [LAC-Linux-v1.9.9-x86_64]
     tags: ["v*"]
   workflow_dispatch:
 
