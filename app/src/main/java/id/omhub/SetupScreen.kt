@@ -1,5 +1,9 @@
 package id.omphub
 
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -95,12 +99,22 @@ fun SetupScreen() {
                     ServerType.entries.forEach { type ->
                         val selected = st.engine == type
                         if (selected) {
-                            Button(onClick = { Prefs.serverType = type; Controller.refreshStatus() }, enabled = game == RunState.STOPPED, modifier = Modifier.weight(1f)) {
-                                Text(type.label)
+                            Button(
+                                onClick = { Prefs.serverType = type; Controller.refreshStatus() },
+                                enabled = game == RunState.STOPPED,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Text(type.label, maxLines = 1, softWrap = false)
                             }
                         } else {
-                            OutlinedButton(onClick = { Prefs.serverType = type; Controller.refreshStatus() }, enabled = game == RunState.STOPPED, modifier = Modifier.weight(1f)) {
-                                Text(type.label)
+                            OutlinedButton(
+                                onClick = { Prefs.serverType = type; Controller.refreshStatus() },
+                                enabled = game == RunState.STOPPED,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Text(type.label, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -145,18 +159,10 @@ fun SetupScreen() {
                 }
                 if (isLac) {
                     Text(
-                        "LAC (Los Angeles Crime Online) dijalankan lewat emulasi qemu x86_64, jadi lebih berat dan lambat daripada open.mp/SA-MP. " +
-                            "Unduhan pertama sekitar 150 MB server + rootfs Debian amd64, siapkan ruang kosong minimal 1 GB. " +
-                            "LAC tidak punya console/RCON: admin lewat chat game dengan mengetik /<admin code> (ada di Files > .config/unity3d/MA/LAC/ServerConfig.txt).",
+                        "LAC: akses admin melalui chat in-game dengan mengetik /<admin code> (path files > .config/unity3d/MA/LAC/ServerConfig.txt).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                if (busy) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.height(22.dp))
-                        Text("Sedang menyiapkan server…", style = MaterialTheme.typography.bodySmall)
-                    }
                 }
                 if (game != RunState.STOPPED) {
                     Text("Hentikan server sebelum mengganti atau memperbarui mesin server.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -177,6 +183,27 @@ fun SetupScreen() {
                     OutlinedButton(onClick = { Controller.setupLog.clear() }, enabled = !busy) {
                         androidx.compose.material3.Icon(Icons.Default.Refresh, contentDescription = null)
                         Text(" Bersihkan")
+                    }
+                }
+                if (busy) {
+                    
+                    val pct = log.lastOrNull()?.let { Regex("""unduh\s+(\d+)%""").find(it)?.groupValues?.get(1)?.toIntOrNull() }
+                    val label = if (pct != null) "Mengunduh…" else (log.lastOrNull { it.isNotBlank() }?.trim() ?: "Menyiapkan server…")
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                label,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (pct != null) Text("$pct%", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        }
+                        val barMod = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                        if (pct != null) LinearProgressIndicator(progress = { pct / 100f }, modifier = barMod)
+                        else LinearProgressIndicator(modifier = barMod)
                     }
                 }
                 if (log.isEmpty()) {

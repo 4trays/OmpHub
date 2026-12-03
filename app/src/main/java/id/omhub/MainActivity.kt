@@ -1,5 +1,12 @@
 package id.omphub
 
+import android.app.Activity
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -81,10 +88,23 @@ fun OmpRoot() {
                 return@Surface
             }
             var tab by rememberSaveable { mutableIntStateOf(0) }
+
+            
+            val appCtx = LocalContext.current
+            var lastBack by remember { mutableLongStateOf(0L) }
+            BackHandler {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBack < 2000L) {
+                    (appCtx as? Activity)?.finish()
+                } else {
+                    lastBack = now
+                    Toast.makeText(appCtx, "Tekan sekali lagi untuk keluar", Toast.LENGTH_SHORT).show()
+                }
+            }
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 bottomBar = {
-                    NavigationBar(containerColor = Color(0xFF0F1114), contentColor = Color(0xFF929BA6)) {
+                    if (!DbFullscreen.active.value) NavigationBar(containerColor = Color(0xFF0F1114), contentColor = Color(0xFF929BA6)) {
                         TABS.forEachIndexed { index, (label, icon) ->
                             NavigationBarItem(
                                 selected = tab == index,
@@ -105,7 +125,8 @@ fun OmpRoot() {
             ) { padding ->
                 val setupBusy by Controller.setupBusy.collectAsState()
                 Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
-                    if (setupBusy) {
+                    
+                    if (setupBusy && tab != 4) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text(
                             "Menyiapkan komponen server…",

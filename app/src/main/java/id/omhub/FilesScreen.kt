@@ -109,6 +109,7 @@ private fun TipIconButton(
     }
 }
 
+
 private object FilesNav {
     val cwd = mutableStateOf<File>(Env.serverDir)
     val editing = mutableStateOf<File?>(null)
@@ -288,7 +289,10 @@ fun FilesScreen() {
     }
 
     BackHandler(enabled = editing != null) { editing = null }
+    
+    BackHandler(enabled = editing == null && cwd != root) { cwd.parentFile?.let { cwd = it } }
 
+    
     editing?.let { file ->
         var editName by FilesNav.editName
         Surface(Modifier.fillMaxSize()) {

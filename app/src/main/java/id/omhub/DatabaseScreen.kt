@@ -1,5 +1,22 @@
 package id.omphub
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.Context
+import android.view.ViewGroup
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -85,6 +102,30 @@ private fun writePhpMyAdminState(context: android.content.Context, state: Bundle
         } finally {
             parcel.recycle()
         }
+    }
+}
+
+
+object DbFullscreen {
+    val active = mutableStateOf(false)
+}
+
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is android.content.ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
+
+private fun setSystemBarsHidden(act: Activity, hidden: Boolean) {
+    val ctrl = WindowCompat.getInsetsController(act.window, act.window.decorView)
+    if (hidden) {
+        ctrl.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        ctrl.hide(WindowInsetsCompat.Type.systemBars())
+    } else {
+        ctrl.show(WindowInsetsCompat.Type.systemBars())
     }
 }
 
@@ -179,6 +220,95 @@ fun DatabaseScreen() {
     var webView by remember { mutableStateOf<WebView?>(null) }
     val webHeight = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
 
+    
+    val webFactory: (Context) -> WebView = { ctx ->
+        val wv = webView ?: WebView(ctx).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            settings.loadsImagesAutomatically = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            webViewClient = WebViewClient()
+            setOnTouchListener { v, _ -> v.parent?.requestDisallowInterceptTouchEvent(true); false }
+            webChromeClient = WebChromeClient()
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            webView = this
+            val restored = readPhpMyAdminState(ctx)?.let { restoreState(it) }
+            if (restored == null) loadUrl(PHPMYADMIN_URL)
+        }
+        (wv.parent as? ViewGroup)?.removeView(wv)
+        wv
+    }
+    val webUpdate: (WebView) -> Unit = { view ->
+        webView = view
+        if (view.url == null) view.loadUrl(PHPMYADMIN_URL)
+    }
+    fun releaseWeb() {
+        val view = webView ?: return
+        runCatching {
+            val state = Bundle()
+            view.saveState(state)
+            writePhpMyAdminState(context, state)
+        }
+        webView = null
+        view.stopLoading()
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.destroy()
+    }
+
+    val fullscreen by DbFullscreen.active
+    BackHandler(enabled = fullscreen) { DbFullscreen.active.value = false }
+    DisposableEffect(fullscreen) {
+        val act = context.findActivity()
+        if (fullscreen && act != null) {
+            val prev = act.requestedOrientation
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            setSystemBarsHidden(act, true)
+            onDispose {
+                setSystemBarsHidden(act, false)
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                Handler(Looper.getMainLooper()).postDelayed({ act.requestedOrientation = prev }, 700)
+            }
+        } else {
+            onDispose { }
+        }
+    }
+    LaunchedEffect(dbReady) {
+        if (!dbReady) {
+            releaseWeb()
+            DbFullscreen.active.value = false
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            releaseWeb()
+            DbFullscreen.active.value = false
+        }
+    }
+
+    if (fullscreen && dbReady) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .imePadding()
+        ) {
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = webFactory, update = webUpdate)
+            IconButton(
+                onClick = { DbFullscreen.active.value = false },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x99000000))
+            ) {
+                Icon(Icons.Default.FullscreenExit, contentDescription = "Keluar layar penuh", tint = Color.White)
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -203,10 +333,16 @@ fun DatabaseScreen() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            OutlinedButton(
-                onClick = { webView?.reload() },
-                enabled = dbReady && !busy
-            ) { Text("Refresh") }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(
+                    onClick = { DbFullscreen.active.value = true },
+                    enabled = dbReady
+                ) { Icon(Icons.Default.Fullscreen, contentDescription = "Layar penuh") }
+                OutlinedButton(
+                    onClick = { webView?.reload() },
+                    enabled = dbReady && !busy
+                ) { Text("Refresh") }
+            }
         }
 
         Row(
@@ -340,36 +476,8 @@ fun DatabaseScreen() {
         ) {
             AndroidView(
                 modifier = Modifier.weight(1f).height(webHeight),
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        settings.loadsImagesAutomatically = true
-                        settings.javaScriptCanOpenWindowsAutomatically = true
-                        webViewClient = WebViewClient()
-                        setOnTouchListener { v, _ -> v.parent?.requestDisallowInterceptTouchEvent(true); false }
-                        webChromeClient = WebChromeClient()
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        webView = this
-                        val restored = readPhpMyAdminState(ctx)?.let { restoreState(it) }
-                        if (restored == null) loadUrl(PHPMYADMIN_URL)
-                    }
-                },
-                update = { view ->
-                    webView = view
-                    if (view.url == null) view.loadUrl(PHPMYADMIN_URL)
-                },
-                onRelease = { view ->
-                    runCatching {
-                        val state = Bundle()
-                        view.saveState(state)
-                        writePhpMyAdminState(context, state)
-                    }
-                    if (webView === view) webView = null
-                    view.stopLoading()
-                    view.destroy()
-                }
+                factory = webFactory,
+                update = webUpdate
             )
             Box(
                 modifier = Modifier
