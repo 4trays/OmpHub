@@ -1,4 +1,4 @@
-package id.omhub
+package id.omphub
 
 object LacDefaults {
     const val SKINS_JSON = """{
