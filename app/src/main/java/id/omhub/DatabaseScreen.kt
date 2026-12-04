@@ -348,7 +348,7 @@ fun DatabaseScreen() {
                 ) { Icon(Icons.Default.Fullscreen, contentDescription = "Layar penuh") }
                 OutlinedButton(
                     onClick = { webView?.reload() },
-                    enabled = dbReady && !busy
+                    enabled = dbReady && !busy,
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) { Text("Refresh", maxLines = 1, softWrap = false) }
             }
