@@ -106,7 +106,6 @@ private fun writePhpMyAdminState(context: android.content.Context, state: Bundle
     }
 }
 
-
 object DbFullscreen {
     val active = mutableStateOf(false)
 }
@@ -221,7 +220,6 @@ fun DatabaseScreen() {
     var webView by remember { mutableStateOf<WebView?>(null) }
     val webHeight = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
 
-    
     val webFactory: (Context) -> WebView = { ctx ->
         val wv = webView ?: WebView(ctx).apply {
             settings.javaScriptEnabled = true
@@ -268,7 +266,6 @@ fun DatabaseScreen() {
             onDispose {
                 setSystemBarsHidden(act, false)
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                
                 Handler(Looper.getMainLooper()).postDelayed({ act.requestedOrientation = prev }, 700)
             }
         } else {
