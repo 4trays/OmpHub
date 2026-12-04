@@ -143,7 +143,10 @@ object Controller {
                     else "[panel] lac-mapsfix.so tidak ada di APK, LAC jalan tanpa perbaikan /proc/self/maps"
                 )
                 
-                val launch = listOf("HOME=/server") +
+                val caCount = LacInstaller.installCaCerts()
+                if (caCount > 0) gameLog.add("[panel] $caCount sertifikat CA dipasang (agar HTTPS game berfungsi)")
+                else if (caCount == 0) gameLog.add("[panel] Sertifikat CA sistem tidak terbaca; HTTPS game mungkin gagal")
+                val launch = listOf("HOME=/server", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt") +
                     (if (preload != null) listOf("LD_PRELOAD=$preload") else emptyList()) +
                     listOf("./${type.binaryFile!!.name}") + extra
                 Proot.build(
@@ -159,6 +162,13 @@ object Controller {
                     listOf(Env.serverDir.absolutePath to "/server")
                 )
             }
+            if (type == ServerType.LAC) {
+                val pin = LacTuner.pinPrefix()
+                if (pin.isNotEmpty()) {
+                    pb.command(pin + pb.command())
+                    gameLog.add("[panel] LAC dipasang ke core besar (mask ${pin.last()})")
+                }
+            }
             pb.redirectErrorStream(true)
             
             val lacConsoleLog = File(LacInstaller.dataDir, "console.log")
@@ -170,6 +180,7 @@ object Controller {
             runningType = type
             gameLog.add("[panel] Menjalankan ${type.binaryFile?.name ?: type.binary} (${type.label}) di port ${Prefs.port}...")
             val p = pb.start()
+            if (type == ServerType.LAC) LacTuner.startPriorityLoop(p)
             gameProc = p
             gameStdin = p.outputStream.bufferedWriter()
             gameStartedAt = SystemClock.elapsedRealtime()
@@ -226,7 +237,7 @@ object Controller {
                         r.readFully(buf)
                         pos += buf.size
                         val parts = (carry + String(buf, Charsets.UTF_8)).split('\n')
-                        carry = parts.last() // baris terakhir mungkin belum lengkap
+                        carry = parts.last() 
                         for (i in 0 until parts.size - 1) {
                             val l = parts[i].trimEnd('\r')
                             if (l.isNotEmpty()) onLine(l)
@@ -251,7 +262,7 @@ object Controller {
             when (runningType) {
                 ServerType.SAMP -> runCatching { rcon("exit") }
                 ServerType.OMP -> runCatching { gameStdin?.apply { write("exit\n"); flush() } }
-                ServerType.LAC -> p.destroy() // LAC tidak punya perintah exit; cukup SIGTERM
+                ServerType.LAC -> p.destroy() 
             }
             if (!p.waitFor(8, TimeUnit.SECONDS)) {
                 p.destroy()
@@ -283,7 +294,7 @@ object Controller {
     }
 
     private const val LAC_NO_CONSOLE =
-        "[panel] LAC tidak punya console/RCON. Jadi admin lewat chat game: ketik /<admin code> (path files > .config/unity3d/MA/LAC/ServerConfig.txt)."
+        "[panel] LAC tidak punya console/RCON. Jadi admin lewat chat game: ketik /<admin code> (lihat Files > .config/unity3d/MA/LAC/ServerConfig.txt)."
 
     fun sendStdin(line: String) {
         gameLog.add("> $line")

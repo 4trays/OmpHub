@@ -11,7 +11,6 @@ enum class ServerType(val label: String, val binary: String, val configName: Str
 
     val configFile: File get() = File(Env.serverDir, configName)
 
-    
     val binaryFile: File? get() =
         if (this == LAC) LacInstaller.findBinary(Env.serverDir)
         else File(Env.serverDir, binary).takeIf { it.exists() }
@@ -244,15 +243,14 @@ class LacConfig(private val file: File) : ServerConfig {
 
 object LacInstaller {
     private val BIN = Regex("LAC.*\\.x86_64")
-    
     private const val DATA_REL = ".config/unity3d/MA/LAC"
 
     val dataDir: File get() = File(Env.serverDir, DATA_REL)
 
-    
     fun prepare() {
         val old = File(Env.serverDir, "lacdata")
         dataDir.mkdirs()
+        ensureSkins()
         if (old.isDirectory) {
             old.listFiles()?.forEach { f ->
                 val t = File(dataDir, f.name)
@@ -274,12 +272,47 @@ object LacInstaller {
 
     fun rootfsReady() = File(Env.rootfsLac, "usr/bin/env").exists()
 
-    
-    fun extraArgs(): List<String> =
-        runCatching { File(Env.serverDir, "lac-args.txt").readText().trim().split(Regex("\\s+")) }
-            .getOrDefault(emptyList()).filter { it.isNotEmpty() }
+    fun extraArgs(): List<String> {
+        val text = runCatching { File(Env.serverDir, "lac-args.txt").readText().trim() }.getOrDefault("")
+        if (text.equals("none", ignoreCase = true)) return emptyList()
+        if (text.isNotEmpty()) return text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        return listOf("-job-worker-count", "2")
+    }
 
-    
+    fun ensureSkins() {
+        val f = File(dataDir, "skins/characters/skins.json")
+        if (f.exists() && f.length() > 0) return
+        runCatching {
+            f.parentFile?.mkdirs()
+            f.writeText(LacDefaults.SKINS_JSON)
+        }
+    }
+
+    fun installCaCerts(): Int {
+        val bundle = File(Env.rootfsLac, "etc/ssl/certs/ca-certificates.crt")
+        if (bundle.exists() && bundle.length() > 10_000) return -1
+        val pem = Regex("-----BEGIN CERTIFICATE-----[\\s\\S]*?-----END CERTIFICATE-----")
+        val sb = StringBuilder()
+        var n = 0
+        for (dir in listOf("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts")) {
+            File(dir).listFiles()?.forEach { f ->
+                val text = runCatching { f.readText() }.getOrNull() ?: return@forEach
+                pem.find(text)?.let { sb.append(it.value).append('\n'); n++ }
+            }
+            if (n > 0) break
+        }
+        if (n == 0) return 0
+        val data = sb.toString()
+        for (rel in listOf("etc/ssl/certs/ca-certificates.crt", "etc/ssl/cert.pem", "etc/pki/tls/certs/ca-bundle.crt")) {
+            runCatching {
+                val t = File(Env.rootfsLac, rel)
+                t.parentFile?.mkdirs()
+                t.writeText(data)
+            }
+        }
+        return n
+    }
+
     fun fakeCpuInfo(): File {
         val n = Runtime.getRuntime().availableProcessors().coerceIn(1, 16)
         val flags = "fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr " +
@@ -319,7 +352,6 @@ object LacInstaller {
         ServerType.LAC.binaryFile?.setExecutable(true, false)
     }
 
-    
     fun installPreload(): String? {
         val dest = File(Env.rootfsLac, "usr/lib/libmapsfix.so")
         if (!Env.copyAsset("lac-mapsfix.so", dest)) return null
@@ -367,7 +399,6 @@ object LacInstaller {
         "ban days=90"
     ).joinToString("\n") + "\n"
 
-    
     fun ensureRootfs(log: (String) -> Unit) {
         if (rootfsReady()) return
         check(Env.lacQemuOk()) { "qemu-x86_64 tidak ada di APK. LAC hanya jalan di APK arm64 hasil build dengan fetch-binaries.sh terbaru." }
@@ -397,7 +428,6 @@ object LacInstaller {
         check(staging.renameTo(Env.rootfsLac)) { "Gagal memindahkan rootfs LAC ke lokasi akhir" }
     }
 
-    
     private fun extractArchive(archive: File, dest: File) {
         val isZip = archive.inputStream().use { it.read() == 0x50 && it.read() == 0x4B }
         if (isZip) Zips.unzip(archive) { name -> Zips.safeResolve(dest, name) }
@@ -444,12 +474,10 @@ object LacInstaller {
         }
         bin ?: error("Binary LAC (*.x86_64) tidak ada di arsip. Cek URL LAC di Setup.")
 
-        
         Env.serverDir.listFiles()
             ?.filter { it.name.startsWith("LAC") && (BIN.matches(it.name) || it.name.endsWith("_Data")) }
             ?.forEach { deleteTree(it) }
         bin.parentFile!!.listFiles()?.forEach { f ->
-          
             if (f.name == "lacdata" || f.name == ".config" || f.name == "ServerConfig.txt") return@forEach
             val t = File(Env.serverDir, f.name)
             deleteTree(t)
@@ -473,13 +501,11 @@ object LacInstaller {
 
 data class LacSummary(val map: String, val language: String, val max: Int)
 
-
 object LacMonitor {
     data class State(val started: Boolean = false, val players: Int = 0, val share: String = "")
 
     val state = MutableStateFlow(State())
 
-    
     private val FRAME = Regex("^[A-Za-z_<][\\w.<>`+$|\\[\\],]*:[\\w<>`.+$|]+\\(.*\\)$")
     private val TAG = Regex("<[^>]*>")
 

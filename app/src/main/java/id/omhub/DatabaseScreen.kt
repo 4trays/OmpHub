@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -267,6 +268,7 @@ fun DatabaseScreen() {
             onDispose {
                 setSystemBarsHidden(act, false)
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                
                 Handler(Looper.getMainLooper()).postDelayed({ act.requestedOrientation = prev }, 700)
             }
         } else {
@@ -294,16 +296,22 @@ fun DatabaseScreen() {
                 .imePadding()
         ) {
             AndroidView(modifier = Modifier.fillMaxSize(), factory = webFactory, update = webUpdate)
-            IconButton(
-                onClick = { DbFullscreen.active.value = false },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x99000000))
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Default.FullscreenExit, contentDescription = "Keluar layar penuh", tint = Color.White)
+                IconButton(
+                    onClick = { webView?.reload() },
+                    modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0x99000000))
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Muat ulang", tint = Color.White)
+                }
+                IconButton(
+                    onClick = { DbFullscreen.active.value = false },
+                    modifier = Modifier.size(40.dp).clip(CircleShape).background(Color(0x99000000))
+                ) {
+                    Icon(Icons.Default.FullscreenExit, contentDescription = "Keluar layar penuh", tint = Color.White)
+                }
             }
         }
         return
@@ -322,7 +330,7 @@ fun DatabaseScreen() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Database", style = MaterialTheme.typography.headlineSmall)
                 Text(
                     if (dbReady) "phpMyAdmin berjalan di dalam OmpHub."
@@ -341,7 +349,8 @@ fun DatabaseScreen() {
                 OutlinedButton(
                     onClick = { webView?.reload() },
                     enabled = dbReady && !busy
-                ) { Text("Refresh") }
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) { Text("Refresh", maxLines = 1, softWrap = false) }
             }
         }
 
