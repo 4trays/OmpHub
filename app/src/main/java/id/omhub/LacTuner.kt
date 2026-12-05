@@ -18,7 +18,7 @@ object LacTuner {
         if (values.any { it <= 0 }) return null
         val max = values.max()
         val big = (0 until n).filter { values[it] * 100 >= max * 75 }
-        if (big.size < 2 || big.size == n) return null 
+        if (big.size < 4 || big.size == n) return null 
         var mask = 0L
         for (c in big) mask = mask or (1L shl c)
         return java.lang.Long.toHexString(mask)

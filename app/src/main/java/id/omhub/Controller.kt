@@ -142,10 +142,10 @@ object Controller {
                     if (preload != null) "[panel] LD_PRELOAD $preload aktif (perbaikan /proc/self/maps)"
                     else "[panel] lac-mapsfix.so tidak ada di APK, LAC jalan tanpa perbaikan /proc/self/maps"
                 )
-                
                 val caCount = LacInstaller.installCaCerts()
                 if (caCount > 0) gameLog.add("[panel] $caCount sertifikat CA dipasang (agar HTTPS game berfungsi)")
-                else if (caCount == 0) gameLog.add("[panel] Sertifikat CA sistem tidak terbaca; HTTPS game mungkin gagal")
+                else if (caCount < 0) gameLog.add("[panel] Sertifikat CA sudah terpasang di rootfs LAC")
+                else gameLog.add("[panel] Sertifikat CA sistem tidak terbaca; HTTPS game mungkin gagal")
                 val launch = listOf("HOME=/server", "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt") +
                     (if (preload != null) listOf("LD_PRELOAD=$preload") else emptyList()) +
                     listOf("./${type.binaryFile!!.name}") + extra
@@ -170,7 +170,6 @@ object Controller {
                 }
             }
             pb.redirectErrorStream(true)
-            
             val lacConsoleLog = File(LacInstaller.dataDir, "console.log")
             if (type == ServerType.LAC) {
                 lacConsoleLog.parentFile?.mkdirs()
@@ -206,6 +205,9 @@ object Controller {
             thread(name = "omp-wait", isDaemon = true) {
                 val code = runCatching { p.waitFor() }.getOrDefault(-1)
                 gameLog.add("[panel] ${type.binaryFile?.name ?: type.binary} berhenti (exit $code)")
+                if (code == 137 && type == ServerType.LAC && gameState.value != RunState.STOPPING) {
+                    gameLog.add("[panel] Dihentikan paksa (SIGKILL) oleh Android, biasanya karena RAM habis atau proses anak dibatasi. Tutup aplikasi lain atau matikan MariaDB, lalu coba lagi.")
+                }
                 if (gameProc === p) {
                     gameProc = null
                     gameStdin = null
@@ -237,7 +239,7 @@ object Controller {
                         r.readFully(buf)
                         pos += buf.size
                         val parts = (carry + String(buf, Charsets.UTF_8)).split('\n')
-                        carry = parts.last() 
+                        carry = parts.last() // baris terakhir mungkin belum lengkap
                         for (i in 0 until parts.size - 1) {
                             val l = parts[i].trimEnd('\r')
                             if (l.isNotEmpty()) onLine(l)

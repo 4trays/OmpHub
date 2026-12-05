@@ -90,7 +90,6 @@ private fun displayName(ctx: android.content.Context, uri: Uri): String {
     return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
 }
 
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TipIconButton(
@@ -108,7 +107,6 @@ private fun TipIconButton(
         IconButton(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
     }
 }
-
 
 private object FilesNav {
     val cwd = mutableStateOf<File>(Env.serverDir)
@@ -191,13 +189,13 @@ fun FilesScreen() {
                 tip = "Impor file: menambahkan file satuan atau hasil kompresi (ZIP, TAR.GZ) dari HP ke folder ini",
                 onClick = { picker.launch(arrayOf("*/*")) },
                 modifier = Modifier.size(40.dp)
-            ) { Icon(Icons.Default.UploadFile, "Impor file ke folder ini") }
+            ) { Icon(Icons.Default.FileDownload, "Impor file ke folder ini") }
             TipIconButton(
                 tip = "Ekspor file: menyimpan seluruh isi folder server sebagai satu file ZIP ke HP",
                 onClick = { exporter.launch(FileBackup.suggestedName()) },
                 enabled = backupBusy == null,
                 modifier = Modifier.size(40.dp)
-            ) { Icon(Icons.Default.FileDownload, "Ekspor file (ZIP)") }
+            ) { Icon(Icons.Default.FileUpload, "Ekspor file (ZIP)") }
             TipIconButton(
                 tip = "Tambah folder baru di folder ini",
                 onClick = { newName = true; nameInput = "" },
@@ -289,10 +287,8 @@ fun FilesScreen() {
     }
 
     BackHandler(enabled = editing != null) { editing = null }
-    
     BackHandler(enabled = editing == null && cwd != root) { cwd.parentFile?.let { cwd = it } }
 
-    
     editing?.let { file ->
         var editName by FilesNav.editName
         Surface(Modifier.fillMaxSize()) {

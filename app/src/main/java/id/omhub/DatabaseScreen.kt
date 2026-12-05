@@ -294,8 +294,8 @@ fun DatabaseScreen() {
         ) {
             AndroidView(modifier = Modifier.fillMaxSize(), factory = webFactory, update = webUpdate)
             Row(
-                Modifier.align(Alignment.TopEnd).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Modifier.align(Alignment.TopEnd).padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 IconButton(
                     onClick = { webView?.reload() },
