@@ -206,7 +206,8 @@ object Controller {
                 val code = runCatching { p.waitFor() }.getOrDefault(-1)
                 gameLog.add("[panel] ${type.binaryFile?.name ?: type.binary} berhenti (exit $code)")
                 if (code == 137 && type == ServerType.LAC && gameState.value != RunState.STOPPING) {
-                    gameLog.add("[panel] Dihentikan paksa (SIGKILL) oleh Android, biasanya karena RAM habis atau proses anak dibatasi. Tutup aplikasi lain atau matikan MariaDB, lalu coba lagi.")
+                    gameLog.add("[panel] Dihentikan paksa (SIGKILL) oleh Android. ${LacTuner.summary()}")
+                    gameLog.add("[panel] Jika RAM sistem masih lega, penyebab lain: batas proses anak Android. Jika RAM mepet, tutup aplikasi lain / matikan MariaDB. Opsi uji: lac-args.txt berisi \"none\".")
                 }
                 if (gameProc === p) {
                     gameProc = null

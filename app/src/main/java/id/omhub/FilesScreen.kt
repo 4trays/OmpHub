@@ -1,5 +1,25 @@
 package id.omphub
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -113,8 +133,17 @@ private object FilesNav {
     val editing = mutableStateOf<File?>(null)
     val editText = mutableStateOf("")
     val editName = mutableStateOf("")
+
+    val selected = mutableStateOf<Set<String>>(emptySet())
+    val clip = mutableStateOf<List<String>>(emptyList())
+    val clipCut = mutableStateOf(false)
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val busy = mutableStateOf<String?>(null)
+    val refresh = mutableIntStateOf(0)
 }
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun FilesScreen() {
     val ctx = LocalContext.current
@@ -130,6 +159,19 @@ fun FilesScreen() {
     var nameInput by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<File?>(null) }
     var renameInput by remember { mutableStateOf("") }
+
+    var selected by FilesNav.selected
+    var clip by FilesNav.clip
+    var clipCut by FilesNav.clipCut
+    val jobBusy by FilesNav.busy
+    val refreshTick = FilesNav.refresh.intValue
+    val selecting = selected.isNotEmpty()
+    var deleteSel by remember { mutableStateOf<List<File>?>(null) }
+    var zipItems by remember { mutableStateOf<List<File>?>(null) }
+    var zipName by remember { mutableStateOf("") }
+    var dropHover by remember { mutableStateOf(false) }
+    LaunchedEffect(cwd) { selected = emptySet() }
+    fun toggleSel(path: String) { selected = if (path in selected) selected - path else selected + path }
 
     val game by Controller.gameState.collectAsStateWithLifecycle()
     var backupBusy by remember { mutableStateOf<String?>(null) }
@@ -158,7 +200,7 @@ fun FilesScreen() {
         }
     }
 
-    val entries = remember(cwd, tick) {
+    val entries = remember(cwd, tick, refreshTick) {
         cwd.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
     }
 
@@ -176,7 +218,87 @@ fun FilesScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    val cwdNow by rememberUpdatedState(cwd)
+    val dropTarget = remember {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) { dropHover = true }
+            override fun onExited(event: DragAndDropEvent) { dropHover = false }
+            override fun onEnded(event: DragAndDropEvent) { dropHover = false }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                dropHover = false
+                val ev = event.toAndroidDragEvent()
+                val data = ev.clipData ?: return false
+                val uris = (0 until data.itemCount).mapNotNull { data.getItemAt(it).uri }
+                if (uris.isEmpty()) return false
+                val permission = ctx.asActivity()?.requestDragAndDropPermissions(ev)
+                val dest = cwdNow
+                FilesNav.scope.launch {
+                    FilesNav.busy.value = "Menerima ${uris.size} file…"
+                    var ok = 0
+                    uris.forEach { u -> runCatching { FileOps.copyUriInto(ctx, u, dest) }.onSuccess { if (it != null) ok++ } }
+                    permission?.release()
+                    FilesNav.busy.value = null
+                    FilesNav.refresh.intValue++
+                    toast(ctx, "$ok file diterima di ${dest.name}")
+                }
+                return true
+            }
+        }
+    }
+
+    Column(
+        Modifier.fillMaxSize().dragAndDropTarget(
+            shouldStartDragAndDrop = { event -> event.mimeTypes().isNotEmpty() },
+            target = dropTarget
+        )
+    ) {
+        if (selecting) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TipIconButton(tip = "Batal memilih", onClick = { selected = emptySet() }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Close, "Batal memilih")
+                }
+                Text(
+                    "${selected.size} dipilih",
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    style = MaterialTheme.typography.titleSmall
+                )
+                TipIconButton(
+                    tip = "Pilih semua item di folder ini",
+                    onClick = { selected = entries.map { it.path }.toSet() },
+                    modifier = Modifier.size(40.dp)
+                ) { Icon(Icons.Default.SelectAll, "Pilih semua") }
+                TipIconButton(
+                    tip = "Potong (pindahkan): setelah ini buka folder tujuan lalu tekan Tempel",
+                    onClick = {
+                        clip = selected.toList(); clipCut = true; selected = emptySet()
+                        scope.launch { toast(ctx, "Buka folder tujuan lalu tekan Tempel") }
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) { Icon(Icons.Default.ContentCut, "Potong") }
+                TipIconButton(
+                    tip = "Salin: setelah ini buka folder tujuan lalu tekan Tempel",
+                    onClick = {
+                        clip = selected.toList(); clipCut = false; selected = emptySet()
+                        scope.launch { toast(ctx, "Buka folder tujuan lalu tekan Tempel") }
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) { Icon(Icons.Default.ContentCopy, "Salin") }
+                TipIconButton(
+                    tip = "Kompres item terpilih menjadi satu file ZIP",
+                    onClick = {
+                        val items = selected.map { File(it) }
+                        zipName = if (items.size == 1) items[0].nameWithoutExtension else "arsip"
+                        zipItems = items
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) { Icon(Icons.Default.Compress, "Kompres ke ZIP") }
+                TipIconButton(
+                    tip = "Hapus item terpilih secara permanen",
+                    onClick = { deleteSel = selected.map { File(it) } },
+                    modifier = Modifier.size(40.dp)
+                ) { Icon(Icons.Default.Delete, "Hapus") }
+            }
+        } else {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TipIconButton(
                 tip = "Naik ke folder induk",
@@ -212,6 +334,7 @@ fun FilesScreen() {
                 modifier = Modifier.size(40.dp)
             ) { Icon(Icons.Default.Refresh, "Muat ulang") }
         }
+        }
         Text(
             "/" + cwd.relativeTo(root).path,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp),
@@ -219,7 +342,56 @@ fun FilesScreen() {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleSmall
         )
-        backupBusy?.let {
+        if (clip.isNotEmpty() && !selecting) {
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer)
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(if (clipCut) Icons.Default.ContentCut else Icons.Default.ContentCopy, null, Modifier.size(18.dp))
+                Text(
+                    "${clip.size} item ${if (clipCut) "akan dipindah" else "akan disalin"}",
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                TextButton(onClick = {
+                    val items = clip.map { File(it) }
+                    val cut = clipCut
+                    val dest = cwd
+                    clip = emptyList()
+                    FilesNav.scope.launch {
+                        FilesNav.busy.value = if (cut) "Memindahkan ${items.size} item…" else "Menyalin ${items.size} item…"
+                        var ok = 0
+                        var fail = 0
+                        var lastErr = ""
+                        items.forEach { f ->
+                            runCatching {
+                                check(f.exists()) { "sumber tidak ditemukan" }
+                                if (cut) FileOps.moveInto(f, dest) else FileOps.copyInto(f, dest)
+                            }.onSuccess { ok++ }.onFailure { fail++; lastErr = it.message ?: "" }
+                        }
+                        FilesNav.busy.value = null
+                        FilesNav.refresh.intValue++
+                        toast(ctx, if (fail == 0) "$ok item selesai" else "$ok berhasil, $fail gagal: $lastErr")
+                    }
+                }) {
+                    Icon(Icons.Default.ContentPaste, null, Modifier.size(18.dp))
+                    Text(" Tempel")
+                }
+                TextButton(onClick = { clip = emptyList() }) { Text("Batal") }
+            }
+        }
+        if (dropHover) {
+            Text(
+                "Lepaskan file di sini untuk menyalin ke /${cwd.relativeTo(root).path}",
+                modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer).padding(10.dp),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        (jobBusy ?: backupBusy)?.let {
             Row(
                 Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -235,10 +407,14 @@ fun FilesScreen() {
         LazyColumn(Modifier.fillMaxSize()) {
             items(entries.size) { idx ->
                 val f = entries[idx]
+                val isSel = f.path in selected
+                val rowBg = if (isSel) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent
                 Column {
                 Row(
-                    Modifier.fillMaxWidth().clickable {
-                        if (f.isDirectory) {
+                    Modifier.fillMaxWidth().background(rowBg).combinedClickable(onLongClick = { toggleSel(f.path) }, onClick = {
+                        if (selecting) {
+                            toggleSel(f.path)
+                        } else if (f.isDirectory) {
                             cwd = f
                         } else if (f.length() > 512 * 1024 || looksBinary(f)) {
                             scope.launch { toast(ctx, "File biner / terlalu besar untuk diedit") }
@@ -247,15 +423,17 @@ fun FilesScreen() {
                             FilesNav.editName.value = f.name
                             editing = f
                         }
-                    }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    }).padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(if (f.isDirectory) Icons.Default.Folder else Icons.Default.Description, null)
+                    if (selecting) Checkbox(checked = isSel, onCheckedChange = null)
+                    else Icon(if (f.isDirectory) Icons.Default.Folder else Icons.Default.Description, null)
                     Column(Modifier.weight(1f)) {
                         Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (f.isFile) Text(humanSize(f.length()), style = MaterialTheme.typography.bodySmall)
                     }
+                    if (!selecting) {
                     val isTar = f.name.endsWith(".tar.gz") || f.name.endsWith(".tgz") ||
                         f.name.endsWith(".tar.xz") || f.name.endsWith(".tar")
                     val isArchive = f.isFile && (f.name.endsWith(".zip") || isTar)
@@ -279,6 +457,7 @@ fun FilesScreen() {
                     TipIconButton(tip = "Hapus permanen (folder beserta isinya)", onClick = { toDelete = f }) {
                         Icon(Icons.Default.Delete, "Hapus")
                     }
+                    }
                 }
                 HorizontalDivider()
                 }
@@ -288,6 +467,7 @@ fun FilesScreen() {
 
     BackHandler(enabled = editing != null) { editing = null }
     BackHandler(enabled = editing == null && cwd != root) { cwd.parentFile?.let { cwd = it } }
+    BackHandler(enabled = selecting) { selected = emptySet() }
 
     editing?.let { file ->
         var editName by FilesNav.editName
@@ -382,6 +562,65 @@ fun FilesScreen() {
                     TextButton(onClick = { pendingImport = null }) { Text("Batal") }
                 }
             }
+        )
+    }
+
+    deleteSel?.let { items ->
+        AlertDialog(
+            onDismissRequest = { deleteSel = null },
+            title = { Text("Hapus ${items.size} item?") },
+            text = { Text("Item terpilih beserta seluruh isinya akan dihapus permanen.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteSel = null
+                    selected = emptySet()
+                    FilesNav.scope.launch {
+                        FilesNav.busy.value = "Menghapus ${items.size} item…"
+                        items.forEach { runCatching { deleteTree(it) } }
+                        FilesNav.busy.value = null
+                        FilesNav.refresh.intValue++
+                        toast(ctx, "${items.size} item dihapus")
+                    }
+                }) { Text("Hapus") }
+            },
+            dismissButton = { TextButton(onClick = { deleteSel = null }) { Text("Batal") } }
+        )
+    }
+
+    zipItems?.let { items ->
+        AlertDialog(
+            onDismissRequest = { zipItems = null },
+            title = { Text("Kompres ${items.size} item ke ZIP") },
+            text = {
+                OutlinedTextField(
+                    value = zipName,
+                    onValueChange = { zipName = it },
+                    singleLine = true,
+                    label = { Text("Nama arsip") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    var n = zipName.trim()
+                    if (!n.endsWith(".zip", ignoreCase = true)) n += ".zip"
+                    if (n.length <= 4 || n.contains('/') || n.contains('\\')) {
+                        scope.launch { toast(ctx, "Nama arsip tidak valid") }
+                    } else {
+                        val dest = FileOps.uniqueTarget(cwd, n)
+                        zipItems = null
+                        selected = emptySet()
+                        FilesNav.scope.launch {
+                            FilesNav.busy.value = "Mengompres ${items.size} item…"
+                            val r = runCatching { FileOps.zip(items, dest) }
+                            if (r.isFailure) dest.delete()
+                            FilesNav.busy.value = null
+                            FilesNav.refresh.intValue++
+                            toast(ctx, if (r.isSuccess) "Dibuat: ${dest.name}" else "Kompres gagal: ${r.exceptionOrNull()?.message}")
+                        }
+                    }
+                }) { Text("Kompres") }
+            },
+            dismissButton = { TextButton(onClick = { zipItems = null }) { Text("Batal") } }
         )
     }
 
